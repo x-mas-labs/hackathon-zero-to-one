@@ -6,6 +6,8 @@
 
 [API 명세](api.md) · [게임 측정 조건](review-game.md) · [실시간 서버 검증](review-realtime.md) · [매칭과 AI 검증](review-data.md) · [결제 대응 절차](../scripts/mail/README.md)
 
+[2차 검수 · 16~24번](review-round-2.md)에서 후속 수정과 최신 테스트 결과를 확인할 수 있다. 아래 표는 1차 변경 시점의 기록이다.
+
 ## P1 · 계정, 접근, 복구
 
 | 항목 | 변경 전과 원인 | 변경 후 | 확인 방법과 결과 |

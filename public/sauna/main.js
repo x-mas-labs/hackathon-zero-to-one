@@ -1,3 +1,4 @@
+import { iceSlide } from './ice-slide.js'
 import { rooftop } from './rooftop.js'
 import { bathRooms } from './bathRooms.js'
 import { checkIn, visitPanel, wrist } from './visit.js'
@@ -426,6 +427,7 @@ function addRoomThermometer(area, roomId) {
 }
 
 function go(n, returning = false) {
+  glideX = glideZ = 0
   friends.clear()
   if (id === 10 && n !== 10) {
     if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'bath', op: 'leave' }))
@@ -1089,6 +1091,7 @@ function allowed(x, z) {
           Math.hypot(x, z + 1) > (id === 8 ? 1.48 : id === 1 || themes[id] ? 1.35 : 1.14))
   )
 }
+let glideX = 0, glideZ = 0
 let overview = 0,
   cinematic = 0,
   previous = 0,
@@ -1132,6 +1135,11 @@ function frame(now) {
       z = Math.cos(a)
     }
   }
+  if (id === 12 && !path.length && !panel.open && !sit) {
+    ;[glideX, glideZ] = iceSlide(glideX, glideZ, x, z, yaw, dt)
+    x = glideX * Math.cos(yaw) - glideZ * Math.sin(yaw)
+    z = glideX * Math.sin(yaw) + glideZ * Math.cos(yaw)
+  } else glideX = glideZ = 0
   let speed = Math.hypot(x, z),
     pouring = now < pourEnd
   if (speed > 0.05 && !panel.open) {
@@ -1139,7 +1147,7 @@ function frame(now) {
     pourEnd = 0
     drinkSound.pause()
     let a = yaw + Math.atan2(x, z),
-      step = Math.min(stepLimit, dt * 3.2 * Math.min(1, speed))
+      step = Math.min(stepLimit, dt * (id === 12 ? 3.9 : 3.2) * Math.min(1, speed))
     let nx = pos.x + Math.sin(a) * step,
       nz = pos.z + Math.cos(a) * step
     if (path.length && !allowed(nx, pos.z) && !allowed(pos.x, nz)) path = []

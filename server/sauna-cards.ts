@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { get, put } from '@vercel/blob'
+import { get, put, BlobPreconditionFailedError } from '@vercel/blob'
 
 type Card = {
   id: number
@@ -26,43 +26,63 @@ const lifetime = 30 * 86400000
 const path = 'sauna/' + (process.env.VERCEL_ENV || 'local') + '/postcards.json'
 const valid = (n: number, max: number) => Number.isInteger(n) && n >= 0 && n <= max
 
+async function readCards() {
+  const data = await get(path, { access: 'private', useCache: false })
+  if (data && data.statusCode !== 200) throw new Error('Postcards unavailable')
+  return {
+    cards: data ? ((await new Response(data.stream).json()) as Card[]) : [],
+    etag: data?.blob.etag,
+  }
+}
+
 export function postcards() {
   let local: Card[] = []
   const remote = Boolean(
     process.env.VERCEL || process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID,
   )
-  return async function handle(m: Request, canWrite: boolean) {
+  let reading: ReturnType<typeof readCards> | undefined
+  function listSnapshot() {
+    if (!reading) {
+      const pending = readCards().finally(() => {
+        if (reading === pending) reading = undefined
+      })
+      reading = pending
+    }
+    return reading
+  }
+  async function handle(m: Request, canWrite: boolean) {
     if (typeof m.key !== 'string' || !/^[0-9a-f]{32}$/.test(m.key))
       return { error: '저장소를 확인해 주세요.' }
     const owner = createHash('sha256').update(m.key).digest('hex')
     if (m.op !== 'list' && !canWrite) return { error: '익명 엽서로 이동한 뒤 작성해 주세요.' }
-    const data = remote ? await get(path, { access: 'private', useCache: false }) : null
-    if (data && data.statusCode !== 200) throw new Error('Postcards unavailable')
-    const cards: Card[] = data ? ((await new Response(data.stream).json()) as Card[]) : local
+    const snapshot = remote ? await (m.op === 'list' ? listSnapshot() : readCards()) : undefined
+    const cards = snapshot?.cards ?? local
     const now = Date.now()
-    const rows = cards.filter((c) => c.created > now - lifetime)
     if (m.op === 'list') {
       const topic = Number(m.filter)
-      return {
-        rows: rows
-          .filter(
-            (c) =>
-              (!Number.isSafeInteger(m.before) || c.id < Number(m.before)) &&
-              (!valid(topic, 4) || c.topic === topic) &&
-              (m.filter !== 'mine' || c.owner === owner),
-          )
-          .slice(0, 20)
-          .map((c) => ({
-            id: c.id,
-            created: c.created,
-            mine: c.owner === owner,
-            message: c.message,
-            topic: c.topic,
-            mood: c.mood,
-            sticker: c.sticker,
-          })),
+      const rows = []
+      for (const c of cards) {
+        if (c.created <= now - lifetime) continue
+        if (
+          (Number.isSafeInteger(m.before) && c.id >= Number(m.before)) ||
+          (valid(topic, 4) && c.topic !== topic) ||
+          (m.filter === 'mine' && c.owner !== owner)
+        )
+          continue
+        rows.push({
+          id: c.id,
+          created: c.created,
+          mine: c.owner === owner,
+          message: c.message,
+          topic: c.topic,
+          mood: c.mood,
+          sticker: c.sticker,
+        })
+        if (rows.length === 20) break
       }
+      return { rows }
     }
+    const rows = cards.filter((c) => c.created > now - lifetime)
     if (m.op === 'publish') {
       if (
         !valid(m.topic, 4) ||
@@ -103,10 +123,28 @@ export function postcards() {
         contentType: 'application/json',
         ttlDays: 30,
         addRandomSuffix: false,
-        allowOverwrite: !!data,
-        ifMatch: data?.blob.etag,
+        allowOverwrite: !!snapshot?.etag,
+        ifMatch: snapshot?.etag,
       })
     else local = rows
+    reading = undefined
     return m.op === 'report' ? { reported: true } : { changed: true }
   }
+
+  return Object.assign(
+    async (m: Request, canWrite: boolean) => {
+      for (let n = 0; ; n++) {
+        try {
+          return await handle(m, canWrite)
+        } catch (e) {
+          if (n >= 2 || !(e instanceof BlobPreconditionFailedError)) throw e
+        }
+      }
+    },
+    {
+      invalidate() {
+        reading = undefined
+      },
+    },
+  )
 }

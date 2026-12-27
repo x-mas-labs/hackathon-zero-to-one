@@ -75,6 +75,7 @@ function orderEgg(a: EggRow, b: EggRow) {
 function recordEgg(rows: EggRow[], candidate: EggRow) {
   const old = rows.find((row) => row.owner === candidate.owner)
   if (old && orderEgg(old, candidate) <= 0) return rows
+  if (!old && rows.length >= eggLimit && orderEgg(rows[eggLimit - 1], candidate) <= 0) return rows
   return [...rows.filter((row) => row.owner !== candidate.owner), candidate]
     .sort(orderEgg)
     .slice(0, eggLimit)
@@ -123,6 +124,20 @@ async function eggBoard(owner: string, candidate?: EggRow) {
   }
   throw new Error('Write failed')
 }
+// Only join identical in-flight submissions. Different owners get distinct views.
+const saving = new Map<string, ReturnType<typeof eggBoard>>()
+async function saveBest(candidate: EggRow) {
+  const key = [candidate.owner, candidate.score, candidate.elapsed].join('/')
+  const pending = saving.get(key)
+  if (pending) return pending
+  const saved = eggBoard(candidate.owner, candidate)
+  saving.set(key, saved)
+  try {
+    return await saved
+  } finally {
+    saving.delete(key)
+  }
+}
 async function eggScores(req: IncomingMessage, res: ServerResponse, player: unknown) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8')
   if (typeof player !== 'string' || !eggUuid.test(player)) {
@@ -149,7 +164,7 @@ async function eggScores(req: IncomingMessage, res: ServerResponse, player: unkn
     candidate = { owner, name: '양머리 ' + owner.slice(0, 6).toUpperCase(), score, elapsed, created: Date.now() }
   }
   try {
-    res.end(JSON.stringify(await eggBoard(owner, candidate)))
+    res.end(JSON.stringify(await (candidate ? saveBest(candidate) : eggBoard(owner))))
   } catch {
     res.writeHead(503).end(JSON.stringify({ error: '랭킹을 저장하거나 불러오지 못했어요. 잠시 후 다시 시도해 주세요.' }))
   }

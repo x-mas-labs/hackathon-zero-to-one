@@ -1,3 +1,4 @@
+import { localStore, sessionStore } from './safe-storage.js'
 import { products } from './accessories.js'
 import { rooms } from './catalog.js'
 
@@ -8,19 +9,25 @@ const steam =
   '<svg viewBox="0 0 32 32" width="22" height="22" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.5" aria-hidden="true"><path d="M3 20Q16 34 29 20M9 17C14 11 5 11 10 6M16 17C21 11 12 10 17 3M23 17C28 11 19 11 24 6"/></svg>'
 
 export function restClock(show, notify, openShop) {
-  const legacy = JSON.parse(sessionStorage.getItem(key) || '[]')
+  let legacy
+  try {
+    legacy = JSON.parse(sessionStore.getItem(key) || '[]')
+  } catch {
+    // Ignore malformed saves from earlier versions.
+  }
+  if (!Array.isArray(legacy)) legacy = []
   const timeKey = (i) => 'xauna.minutes.ms.' + i
   const itemKey = (i, k) => 'xauna.item.' + i + '.' + k
-  const owns = (i, k) => localStorage.getItem(itemKey(i, k)) !== null
+  const owns = (i, k) => localStore.getItem(itemKey(i, k)) !== null
   const times = rooms.map((_, i) => {
-    const value = Number(localStorage.getItem(timeKey(i)) ?? legacy[i] ?? 0)
+    const value = Number(localStore.getItem(timeKey(i)) ?? legacy[i] ?? 0)
     return Number.isFinite(value) && value >= 0 ? value : 0
   })
   times.forEach((ms, i) => {
-    if (ms > 0) localStorage.setItem(timeKey(i), ms)
+    if (ms > 0) localStore.setItem(timeKey(i), ms)
   })
-  sessionStorage.removeItem(key)
-  const ledgers = times.map((ms, i) => roomLedger(i, ms))
+  sessionStore.removeItem(key)
+  const ledgers = times.map((ms, i) => roomLedger(i, ms, localStore))
   const balance = (i) =>
     Math.max(
       0,
@@ -28,12 +35,12 @@ export function restClock(show, notify, openShop) {
         products.reduce((sum, [, price], k) => sum + (owns(i, k) ? price : 0), 0),
     )
   const equipped = products.map((_, k) => {
-    const code = Number(localStorage.getItem('xauna.equipped.' + k))
+    const code = Number(localStore.getItem('xauna.equipped.' + k))
     return rooms[code - 1] && owns(code - 1, k) ? code : 0
   })
   function equip(k, code) {
     if (code !== 0 && !owns(code - 1, k)) return false
-    localStorage.setItem('xauna.equipped.' + k, code)
+    localStore.setItem('xauna.equipped.' + k, code)
     equipped[k] = code
     return true
   }
@@ -41,7 +48,7 @@ export function restClock(show, notify, openShop) {
     tick()
     if (!rooms[i] || !products[k] || owns(i, k) || balance(i) < products[k][1]) return false
     save()
-    localStorage.setItem(itemKey(i, k), '1')
+    localStore.setItem(itemKey(i, k), '1')
     last = -1
     tick()
     return true
@@ -70,8 +77,8 @@ export function restClock(show, notify, openShop) {
     count = button.querySelector('b')
   const save = () => {
     if (!rooms[room]) return
-    times[room] = Math.max(times[room], Number(localStorage.getItem(timeKey(room))) || 0)
-    localStorage.setItem(timeKey(room), times[room])
+    times[room] = Math.max(times[room], Number(localStore.getItem(timeKey(room))) || 0)
+    localStore.setItem(timeKey(room), times[room])
   }
   window.addEventListener('storage', (event) => {
     const i = times.findIndex((_, i) => event.key === timeKey(i))
@@ -153,9 +160,9 @@ export function restClock(show, notify, openShop) {
     equip,
     enter(id) {
       tick()
+      save()
       room = id
       last = -1
-      save()
       document.body.classList.toggle('warming', !!rooms[id])
     },
     button,

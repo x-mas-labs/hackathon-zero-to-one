@@ -1,3 +1,4 @@
+import { localStore } from './safe-storage.js'
 // Score against the marker actually displayed on the last frame, even on a slow GPU.
 export function eggGame(panel, show, sound, eat, choices = []) {
   show(
@@ -47,6 +48,7 @@ export function eggGame(panel, show, sound, eat, choices = []) {
  <p class="eggRankRule">점수 높은 순 · 동점이면 시간이 빠른 순</p>
  <p id="eggRankMine" class="eggMine" role="status"></p>
  <p id="eggRankStatus" class="eggRankStatus" role="status"></p>
+ <small>재미로 보는 기기 기록이에요. 순위에 따른 보상은 없어요.</small>
  <table class="eggRankTable" aria-label="계란까기 랭킹">
  <thead><tr><th scope="col">순위</th><th scope="col">참가자</th><th scope="col">점수</th><th scope="col">완깐 시간</th></tr></thead>
  <tbody></tbody>
@@ -70,7 +72,7 @@ export function eggGame(panel, show, sound, eat, choices = []) {
     table = q('.eggRankTable tbody')
   let count = 0, score = 0, attempts = 0, position = 0, started = 0,
     roundStart = 0, elapsed = 0, frame = 0, locked = 0, running = false,
-    result = null, rankRequest = 0, best = Number(localStorage.getItem('xauna.eggBest')) || 0
+    result = null, rankRequest = 0, best = Number(localStore.getItem('xauna.eggBest')) || 0
   const widths = [0.38, 0.31, 0.25],
     centres = [0.5, 0.67, 0.36]
   const snack = q('#eatEgg')
@@ -91,10 +93,10 @@ export function eggGame(panel, show, sound, eat, choices = []) {
     eat()
   }
   const validId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
-  let player = localStorage.getItem('xauna.eggPlayer')
+  let player = localStore.getItem('xauna.eggPlayer')
   if (!player || !validId.test(player)) {
     player = crypto.randomUUID()
-    localStorage.setItem('xauna.eggPlayer', player)
+    localStore.setItem('xauna.eggPlayer', player)
   }
   const formatTime = (ms) => (ms / 1000).toFixed(2) + '초'
   const active = () => panel.open && scene.isConnected
@@ -247,7 +249,7 @@ export function eggGame(panel, show, sound, eat, choices = []) {
       running = false
       rankButton.disabled = false
       best = Math.max(best, score)
-      localStorage.setItem('xauna.eggBest', String(best))
+      localStore.setItem('xauna.eggBest', String(best))
       q('#eggHint').textContent = (score === 300 ? '완벽하게 깠어요! ' : '껍질 쏙! ') +
         score + '점 · ' + formatTime(elapsed) + ' · ' + attempts + '번'
       hit.textContent = '한 판 더'

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { pendingOrder, recoverOrder } from './christmas/alertCheckout'
 import { Account } from './christmas/Account'
-import { cancelGoogle, currentGoogleUser, requireGoogle, signOutGoogle } from './christmas/google'
+import { cancelGoogle, currentGoogleUser, onAccountChange, requireGoogle, signOutGoogle } from './christmas/google'
 import { authorization, deletePaired, readPaired, readSeason, requestPaired, sealPaired } from './christmas/pairing'
 import { places, type Answers } from './christmas/Questions'
 import { messageText, type Action, type RoomState } from './christmas/Room'
@@ -74,6 +75,26 @@ function Talk({ room, act }: {
   </>
 }
 
+function PendingPayment({ owner }: { owner: string }) {
+  const [state, setState] = useState<'idle' | 'checking' | 'failed' | 'paid' | 'canceled'>('idle')
+  if (state === 'paid') return <p role="status">이메일 알림 결제를 확인했어요.</p>
+  if (state === 'canceled') return <p role="status">결제가 취소됐거나 만료됐어요.</p>
+  if (!pendingOrder(owner)) return null
+  return <section>
+    <p role="status">{state === 'failed'
+      ? '확인이 지연되고 있어요. 다시 결제하지 말고 같은 주문으로 문의해 주세요.'
+      : '확인이 필요한 이메일 알림 결제가 있어요.'}</p>
+    <button type="button" disabled={state === 'checking'} onClick={async () => {
+      setState('checking')
+      try {
+        setState(await recoverOrder(owner) ? 'paid' : 'canceled')
+      } catch {
+        setState('failed')
+      }
+    }}>같은 주문 다시 확인</button>
+  </section>
+}
+
 function Match({ close }: { close: () => void }) {
   const [owner, setOwner] = useState<string | null>(null)
   const [box, setBox] = useState<Mailbox>()
@@ -84,20 +105,50 @@ function Match({ close }: { close: () => void }) {
   const letter = box?.letters.A
   const room = box?.room
 
+  const identity = useRef<string | null | undefined>(undefined)
+  const clear = useCallback(() => {
+    version.current++
+    setOwner(null)
+    setBox(undefined)
+    setConfirm(null)
+    setNotice('')
+  }, [])
   const load = useCallback(async () => {
+    clear()
+    const read = version.current
     setState('loading')
     try {
       const id = await currentGoogleUser()
+      if (read !== version.current) return
+      identity.current = id
+      const mailbox = id ? await readPaired(id) : undefined
+      if (read !== version.current) return
       setOwner(id)
-      setBox(id ? await readPaired(id) : undefined)
+      setBox(mailbox)
       setState('ready')
     } catch {
-      setState('error')
+      if (read === version.current) setState('error')
     }
-  }, [])
+  }, [clear])
   useEffect(() => {
-    if (enabled) void load()
-  }, [load])
+    if (!enabled) return
+    let timer: number | undefined
+    const unsubscribe = onAccountChange(next => {
+      if (next === identity.current) return
+      identity.current = next
+      clear()
+      window.clearTimeout(timer)
+      setState(next ? 'loading' : 'ready')
+      // Never await another auth call while Supabase dispatches its event.
+      if (next) timer = window.setTimeout(load)
+    })
+    void load()
+    return () => {
+      version.current++
+      window.clearTimeout(timer)
+      unsubscribe?.()
+    }
+  }, [load, clear])
 
   useRoomSync(
     state === 'ready' && !!owner && !!letter && !letter.legacy && !confirm,
@@ -108,30 +159,36 @@ function Match({ close }: { close: () => void }) {
         const next = await requestPaired(owner!)
         if (active() && read === version.current) setBox(prev => prev && { ...prev, room: next })
       } catch {
-        // Keep the last confirmed state until the next successful read.
+        // Keep the conversation during a transient outage only for the same session.
+        const next = await currentGoogleUser().catch(() => owner)
+        if (active() && read === version.current && next !== owner) void load()
       }
     },
   )
 
-  async function run(work: () => Promise<void>) {
-    version.current++
+  async function run(work: (live: () => boolean) => Promise<void>) {
+    const generation = ++version.current
+    const live = () => generation === version.current
     setNotice('')
     setState('busy')
     try {
-      await work()
-      return true
+      await work(live)
+      return live()
     } catch (error) {
+      if (!live()) return false
       setNotice(error instanceof Error && /[가-힣]/.test(error.message) ? error.message : failed)
       return false
     } finally {
-      setConfirm(null)
-      setState('ready')
+      if (live()) {
+        setConfirm(null)
+        setState('ready')
+      }
     }
   }
-  const act = (action: Action, text?: string) => run(async () => {
+  const act = (action: Action, text?: string) => run(async live => {
     if (!owner || !room || room.state === 'unavailable') return
     const next = await requestPaired(owner, action, text, room.room)
-    setBox(prev => prev && { ...prev, room: next })
+    if (live()) setBox(prev => prev && { ...prev, room: next })
   })
   async function login() {
     try {
@@ -155,6 +212,7 @@ function Match({ close }: { close: () => void }) {
   const busy = state === 'busy'
   return <>
     <fieldset disabled={busy}>
+      {owner && <PendingPayment key={owner} owner={owner} />}
       {!owner ? <>
         <h2>맡겨 둔 추억을 확인할까요?</h2>
         <p>추억을 맡길 때 쓴 Google 계정으로 로그인해 주세요.</p>
@@ -192,8 +250,9 @@ function Match({ close }: { close: () => void }) {
           <p>{confirm === 'delete'
             ? '맡긴 추억과 연결된 대화가 모두 지워져요. 되돌릴 수 없어요.'
             : '연결이 끝나고 주고받은 말도 지워져요. 되돌릴 수 없어요.'}</p>
-          <button className="main" onClick={() => confirm === 'end' ? act('reject') : run(async () => {
-            setBox(await deletePaired(owner, letter.sealedAt))
+          <button className="main" onClick={() => confirm === 'end' ? act('reject') : run(async live => {
+            const empty = await deletePaired(owner, letter.sealedAt)
+            if (live()) setBox(empty)
           })}>{confirm === 'delete' ? '추억 지우기' : '연결 끝내기'}</button>
           <button onClick={() => setConfirm(null)}>돌아가기</button>
         </div> : <div className="matchTools">
@@ -204,8 +263,9 @@ function Match({ close }: { close: () => void }) {
       </>}
     </fieldset>
     {notice && <p role="alert" className="matchError">{notice}</p>}
-    <Account owner={owner} profile={false} busy={busy} reset={close} logout={() => run(async () => {
+    <Account owner={owner} profile={false} busy={busy} reset={close} logout={() => run(async live => {
       await signOutGoogle()
+      if (!live()) return
       setOwner(null)
       setBox(undefined)
     })} />
@@ -262,10 +322,13 @@ export async function insightRequest(owner: string, payload: Insight, signal: Ab
 
 export async function futureRequest(owner: string, cmd: string, payload: import('./types/database.types').Json) {
   const { client } = await import('./christmas/google')
-  if (!client || await currentGoogleUser() !== owner) throw Error('login')
+  if (!client) throw Error('login')
+  const token = await authorization(owner)
   const { data, error } = await client
     .schema('public')
     .rpc('xauna_future_x', { cmd, payload })
+    .setHeader('Authorization', token)
+  await authorization(owner)
   if (error) throw error
   return data
 }

@@ -146,7 +146,8 @@ export function directory(store: Store) {
         if (!room) return null
         const i = room.seats.findIndex((s) => s.peer === peer)
         if (i <= 0) return null
-        return room.seats.splice(i, 1)[0].guest
+        const seat = room.seats.splice(i, 1)[0]
+        return { lease: seat.guest, until: seat.until }
       })
     },
     release(guest: string) {

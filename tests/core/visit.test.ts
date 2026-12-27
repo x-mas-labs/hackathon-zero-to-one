@@ -13,6 +13,7 @@ function storage() {
     items,
     getItem: (key: string) => items.get(key) ?? null,
     setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key),
   }
 }
 let session: ReturnType<typeof storage>
@@ -148,10 +149,10 @@ it('offers matching after the reading and enters the hall directly without regis
   await pick('대청 바로 입장')
   await pending
   expect(document.querySelector('#reception')).toBeNull()
-  const [saved] = JSON.parse(local.items.get('xauna.readings.v1')!)
+  const [saved] = JSON.parse(session.items.get('xauna.readings.visit')!)
   expect(saved.notes.join('')).toContain('시주는 제외')
   expect(saved.notes.join('')).toContain('지장간 ·')
-  expect(JSON.parse(local.items.get('xauna.readings.v1')!)).toHaveLength(1)
+  expect(JSON.parse(session.items.get('xauna.readings.visit')!)).toHaveLength(1)
 })
 
 async function answerAll() {
@@ -586,4 +587,13 @@ it('shows optional region only with a birth time and uses the selected correctio
   await pick('오행만 보고 대청 입장')
   await pending
   expect([...local.items.values(), ...session.items.values()].join()).not.toMatch(/부산|busan/)
+})
+
+it('lets visitors skip before the scenery and font promise settle', async () => {
+  const pending = checkIn({}, undefined, new Promise(() => {}))
+  await heard('어서 와요')
+  document.querySelector<HTMLElement>('.talkSkip')!.click()
+  expect(await pending).toMatch(/^\d{3}$/)
+  expect(document.querySelector('#reception')).toBeNull()
+  expect(document.querySelector('#load')!.classList.contains('greeting')).toBe(false)
 })

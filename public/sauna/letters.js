@@ -1,3 +1,4 @@
+import { localStore as localStorage } from './safe-storage.js'
 const topics = ['재회', '짝사랑', '연락', '마음 정리', '그 밖의 이야기']
 const moods = [
   '다시 만났어요',
@@ -16,15 +17,24 @@ const stamps = [
 ]
 const stampLabels = ['벚꽃', '편지', '네잎클로버', '달', '귤', '양머리']
 const draftKey = 'xauna.draft'
+function saved(name) {
+  try {
+    return JSON.parse(localStorage.getItem(name) || 'null')
+  } catch {
+    return null
+  }
+}
 export function createLetters({ show, panel, send, solo, celebrate }) {
   const $ = (q) => panel.querySelector(q)
-  const key =
-    localStorage.getItem('xauna.owner') ||
-    Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
-      n.toString(16).padStart(2, '0'),
-    ).join('')
+  const stored = localStorage.getItem('xauna.owner')
+  const key = /^[0-9a-f]{32}$/.test(stored)
+    ? stored
+    : Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+        n.toString(16).padStart(2, '0'),
+      ).join('')
   localStorage.setItem('xauna.owner', key)
-  const hidden = new Set(JSON.parse(localStorage.getItem('xauna.hidden') || '[]'))
+  const storedIDs = saved('xauna.hidden')
+  const hidden = new Set(Array.isArray(storedIDs) ? storedIDs : [])
   let seq = 0,
     filter = 'all'
   const pending = new Map()
@@ -44,9 +54,15 @@ export function createLetters({ show, panel, send, solo, celebrate }) {
       })
     })
   }
+  let refreshTimer
   function receive(p) {
     if (p.type === 'postcard') pending.get(p.request)?.(p)
-    if (p.type === 'refreshCards' && panel.open && $('#inbox')) load()
+    if (p.type === 'refreshCards' && !refreshTimer && panel.open && $('#inbox')) {
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined
+        if (panel.open && $('#inbox')) load()
+      }, 300)
+    }
   }
   function options(values) {
     return values.map((t, i) => '<option value="' + i + '">' + t + '</option>').join('')
@@ -155,14 +171,18 @@ export function createLetters({ show, panel, send, solo, celebrate }) {
     }
   }
   function draft() {
-    return (
-      JSON.parse(localStorage.getItem(draftKey) || 'null') || {
-        topic: 0,
-        mood: 0,
-        sticker: 0,
-        message: '',
-      }
+    const d = saved(draftKey)
+    if (
+      typeof d?.message === 'string' &&
+      Number.isInteger(d.topic) &&
+      topics[d.topic] &&
+      Number.isInteger(d.mood) &&
+      moods[d.mood] &&
+      Number.isInteger(d.sticker) &&
+      stamps[d.sticker]
     )
+      return d
+    return { topic: 0, mood: 0, sticker: 0, message: '' }
   }
   function write() {
     const d = draft()

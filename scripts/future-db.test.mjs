@@ -108,3 +108,63 @@ it('ranks day stems and the entire distribution independently, without leaking e
     await db.close()
   }
 }, 20000)
+
+it('pages past 30 mutual pairs, keeps recommendations, returns only the chosen latest 10 lines', async () => {
+  const { db, call } = await futureDb()
+  try {
+    const id = crypto.randomUUID()
+    const request = (cmd, payload = {}) => call(id, cmd, { ...payload, compact: true })
+    const profile = {
+      name: '달빛', word: '', gender: '여성', title: '촛불', same: true, younger: 0, older: 0,
+      hobbies: [], stem: 3, counts: [0, 2, 2, 1, 1],
+      traits: [0, 0, 0, 0, 0, 0], ideal: [0, 0, 0, 0, 0, 0],
+    }
+    await request('save', { birth: '1995-01-01', consent: true, profile })
+    const me = (await db.query('select token from xauna_private.future_profiles')).rows[0].token
+    await db.exec(`
+      with peers as (
+        insert into auth.users(id) select gen_random_uuid() from generate_series(1,32) returning id
+      )
+      insert into xauna_private.future_profiles(owner,born,profile)
+      select id,born,profile || '{"gender":"남성"}' from peers cross join xauna_private.future_profiles;
+      with pairs as (
+        select token from xauna_private.future_profiles where token<>'${me}' order by token limit 31
+      )
+      insert into xauna_private.future_votes
+      select '${me}', token, 'like' from pairs union all select token, '${me}', 'like' from pairs;
+      insert into xauna_private.future_lines(actor,peer,body)
+      select actor,peer,'message-' || n from xauna_private.future_votes cross join generate_series(1,99) n
+      where actor='${me}' order by n;
+    `)
+    const legacy = await call(id, 'load')
+    const first = await request('load')
+    expect(legacy.people).toHaveLength(30)
+    expect(first.people.filter(p => p.paired)).toHaveLength(30)
+    expect(first.people.at(-1).paired).toBe(false)
+    expect(first.people.every(p => !Object.hasOwn(p, 'lines'))).toBe(true)
+    expect(first.next).toBe(first.people[29].token)
+    expect(JSON.stringify(first)).not.toContain('message-')
+    const second = await request('matches', { after: first.next })
+    expect(second.next).toBeNull()
+    expect(second.people).toHaveLength(1)
+    const token = second.people[0].token
+    expect(first.people.some(p => p.token === token)).toBe(false)
+    const chat = await request('chat', { token })
+    expect(chat.total).toBe(99)
+    expect(chat.lines.map(l => l.body)).toEqual(Array.from({ length: 10 }, (_, i) => 'message-' + (90+i)))
+    const sizes = [legacy, first, chat].map(v => Buffer.byteLength(JSON.stringify(v)))
+    if (process.env.XAUNA_BENCH) console.log('future legacy/list/chat bytes', sizes)
+    expect(sizes[1]).toBeLessThan(sizes[0] / 5)
+    const sent = await request('send', { token, body: 'last' })
+    expect(sent.total).toBe(100)
+    expect(sent.lines).toHaveLength(10)
+    expect(sent.lines.at(-1)).toEqual({ mine: true, body: 'last' })
+    await expect(request('send', { token, body: 'one more' })).rejects.toThrow('closed')
+    await expect(request('chat', { token: first.people.at(-1).token })).rejects.toThrow('closed')
+    await request('block', { token })
+    await expect(request('chat', { token })).rejects.toThrow('closed')
+    expect((await request('load')).next).toBeNull()
+  } finally {
+    await db.close()
+  }
+}, 20000)

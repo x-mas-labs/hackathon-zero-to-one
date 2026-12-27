@@ -255,6 +255,34 @@ function update(board: Story[], owner: string, payload: unknown, topics: Set<str
 
 const localRooms = new Map<string, Story[]>()
 
+// Coalesce only overlapping reads. Do not retain a board between requests.
+// Authorization, hiding and exchange projections stay per caller.
+const loading = new Map<string, Promise<Story[]>>()
+async function readBoard(path: string): Promise<Story[]> {
+  const data = await get(path, { access: 'private', useCache: false })
+  if (!data) return []
+  if (data.statusCode !== 200) throw new Problem(503, '게시판을 불러오지 못했어요.')
+  const rows = parseStories(await new Response(data.stream).text())
+  prune(rows)
+  return rows
+}
+function parseStories(body: string): Story[] {
+  return JSON.parse(body, (key, value) =>
+    ['hidden', 'up', 'down'].includes(key) ? new Map(value) : value,
+  )
+}
+async function sharedRead(path: string) {
+  const current = loading.get(path)
+  if (current) return current
+  const reading = readBoard(path)
+  loading.set(path, reading)
+  try {
+    return await reading
+  } finally {
+    if (loading.get(path) === reading) loading.delete(path)
+  }
+}
+
 async function roomStories(room: string, owner: string, payload?: unknown) {
   const remote = !!(
     process.env.VERCEL ||
@@ -262,14 +290,15 @@ async function roomStories(room: string, owner: string, payload?: unknown) {
     process.env.BLOB_STORE_ID
   )
   const path = 'sauna/' + (process.env.VERCEL_ENV || 'local') + '/board-' + room + '.json'
-  const data = remote ? await get(path, { access: 'private', useCache: false }) : null
+  const writing = payload !== undefined
+  const data = remote && writing ? await get(path, { access: 'private', useCache: false }) : null
   if (data && data.statusCode !== 200) throw new Problem(503, '게시판을 불러오지 못했어요.')
-  const rows: Story[] = data
-    ? JSON.parse(await new Response(data.stream).text(), (key, value) =>
-        ['hidden', 'up', 'down'].includes(key) ? new Map(value) : value,
-      )
-    : structuredClone(localRooms.get(room) ?? [])
-  prune(rows)
+  const rows = !remote
+    ? structuredClone(localRooms.get(room) ?? [])
+    : !writing
+      ? await sharedRead(path)
+      : data ? parseStories(await new Response(data.stream).text()) : []
+  if (!remote || writing) prune(rows)
   if (payload !== undefined) {
     const evidence = update(
       rows,
@@ -290,6 +319,7 @@ async function roomStories(room: string, owner: string, payload?: unknown) {
           allowOverwrite: !!data,
           ifMatch: data?.blob.etag,
         })
+        loading.delete(path)
       } catch {
         throw new Problem(409, '저장하지 못했어요. 잠시 후 다시 시도해 주세요.')
       }

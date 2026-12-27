@@ -24,8 +24,29 @@ if (query.has('google') || query.has('code') || query.has('alertPayment')) {
     })
   })
   const game = document.querySelector<HTMLTemplateElement>('#game')!
-  const entry = document.createElement('script')
-  entry.type = 'module'
-  entry.src = '/sauna/main.js'
-  document.body.replaceChildren(game.content, entry)
+  document.body.replaceChildren(game.content)
+  // Only prefetch the game on the game route, never on sign-in/payment callbacks.
+  for (const file of ['three.js', 'counter.js']) {
+    const preload = document.createElement('link')
+    preload.rel = 'modulepreload'
+    preload.href = '/sauna/' + file
+    document.head.append(preload)
+  }
+  const entry = '/sauna/main.js'
+  // Dynamic import catches module resolution and top-level WebGL/check-in failures.
+  void import(/* @vite-ignore */ entry).catch(() => {
+    const load = document.getElementById('load') ?? document.createElement('main')
+    load.id = 'load'
+    load.hidden = false
+    const hint = document.createElement('span')
+    hint.setAttribute('role', 'alert')
+    hint.textContent = '싸우나를 열지 못했어요. 인터넷 연결을 확인하거나 WebGL 2를 지원하는 브라우저로 다시 열어 주세요.'
+    const retry = document.createElement('button')
+    retry.textContent = '다시 시도'
+    retry.onclick = () => location.reload()
+    document.getElementById('panel')?.closest('dialog')?.close()
+    load.replaceChildren(hint, retry)
+    document.body.append(load)
+    retry.focus()
+  })
 }

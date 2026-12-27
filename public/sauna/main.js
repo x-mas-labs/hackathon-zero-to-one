@@ -1,42 +1,18 @@
-import { iceSlide } from './ice-slide.js'
-import { rooftop } from './rooftop.js'
-import { bathRooms } from './bathRooms.js'
+import { optionalFonts, posePublisher, openMailLink } from './game-runtime.js'
+import { openMatch } from './match.js'
+import { localStore } from './safe-storage.js'
 import { checkIn, visitPanel, wrist } from './visit.js'
 import { chatAtDesk } from './intro.js'
-import { roomReactions, sipSeconds } from './reactions.js'
-import { heatCycle } from './heat.js'
-import { shimmer } from './shimmer.js'
-import { crowd } from './crowd.js'
-import { cameraBounds, chaseCamera, insideActor } from './camera.js'
 let constrainCamera
-const chase = chaseCamera()
-const nudge = crowd()
 let lookedAt = -Infinity
-import { shop } from './shop.js'
-import { restClock } from './rest.js'
-import { soundtrack, masterLevel } from './music.js'
-import { themes } from './themes.js'
-import { eggSeconds, shareBeats } from './eggSnack.js'
-import { snackFriends, stageSnack } from './snackPair.js'
-import { eggGame } from './egg.js'
-import { crush } from './crush.js'
-import { wayfinding } from './wayfinding.js'
-import { lobby, entrances, stops, doorAt, hubZ } from './lobby.js'
-import { createLetters } from './letters.js'
-import { createChat } from './chat.js'
-import { route } from './walk.js'
 let path = [],
   hasWish = false,
   released = 0
-import { reunion } from './reunion.js'
-import { tide } from './tide.js'
 let shore,
   watching = false
 import * as T from '/sauna/three.js'
-import { coolRooms, roomHz } from './catalog.js'
-import { build, rooms } from './rooms.js'
+import { coolRooms, roomHz, rooms } from './catalog.js'
 import { sets, towels } from './costumes.js'
-import { studio, controls, fittingPanel } from './closet.js'
 import { avatar, group, dispose, cyl, ball, box, mesh, draw } from './art.js'
 const $ = (id) => document.getElementById(id),
   world = $('world'),
@@ -47,7 +23,6 @@ const icon = (s) => '<i style="--icon:url(/sauna/icons/' + s + '.svg)"></i>'
 const renderer = new T.WebGLRenderer({ canvas: world, antialias: true })
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(51, 1, 0.045, 80)
-const refract = shimmer(scene)
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const veil = document.createElement('div')
 veil.id = 'saunaHeat'
@@ -70,16 +45,9 @@ scene.add(hemi)
 let sun = new T.DirectionalLight(0xffead2, 1.86)
 scene.add(sun)
 sun.position.set(4, 7, 4)
-await Promise.all([
-  document.fonts.load(
-    '50px Jua',
-    '주파수 싸우나 로비로 공용 휴게실 오늘의 ' + rooms.map((r) => r[0]).join(' '),
-  ),
-  document.fonts.load('50px Jua', '639 Hz'),
-  document.fonts.load('500 24px Desk', '로비'),
-])
+const fontsReady = optionalFonts(document.fonts, rooms.map((r) => r[0]).join(' '))
 // Register before check-in so the first tap can unlock audio on mobile.
-let quiet = localStorage.getItem('xauna.muted') === '1'
+let quiet = localStore.getItem('xauna.muted') === '1'
 let ctx
 const gestures = ['pointerdown', 'touchend', 'keydown', 'click']
 function unlockSound() {
@@ -94,22 +62,57 @@ function unlockSound() {
   }).catch(() => {}) // Keep the gesture listeners until playback is allowed.
 }
 if (!quiet) for (const event of gestures) window.addEventListener(event, unlockSound, true)
-const keyNumber = await checkIn(renderer)
+const keyNumber = await checkIn(renderer, () => {
+  // Warm the same module cache while the visitor reads the welcome dialogue.
+  void import('./game-features.js').catch(() => {})
+}, fontsReady)
+$('load').hidden = false
+await fontsReady
+const {
+  iceSlide,
+  rooftop,
+  bathRooms,
+  roomReactions, sipSeconds,
+  heatCycle,
+  shimmer,
+  crowd,
+  cameraBounds, chaseCamera, insideActor,
+  shop,
+  restClock,
+  soundtrack, masterLevel,
+  themes,
+  eggSeconds, shareBeats,
+  snackFriends, stageSnack,
+  eggGame,
+  crush,
+  wayfinding,
+  lobby, entrances, stops, doorAt, hubZ,
+  createLetters,
+  createChat,
+  route,
+  reunion,
+  tide,
+  build,
+  studio, controls, fittingPanel
+} = await import('./game-features.js')
+const chase = chaseCamera()
+const nudge = crowd()
+const refract = shimmer(scene)
 const keyButton = document.createElement('button')
 keyButton.id = 'visitKey'
 keyButton.setAttribute('aria-label', keyNumber + '번 손목키 · 사주와 인연, 내 메모')
 keyButton.innerHTML = wrist(keyNumber)
 keyButton.onclick = () => visitPanel(panel, keyNumber, show)
 $('hud').append(keyButton)
-let shirt = Number(localStorage.shirt) || 0,
-  towel = Number(localStorage.towel) || 0
+let shirt = Number(localStore.getItem('shirt')) || 0,
+  towel = Number(localStore.getItem('towel')) || 0
 if (!sets[shirt]) shirt = 0
 if (!towels[towel]) towel = 0
 let viewer
-let look = localStorage.avatarLook === '1' ? 1 : 0
+let look = localStore.getItem('avatarLook') === '1' ? 1 : 0
 function changeLook(next) {
   look = next === 1 ? 1 : 0
-  localStorage.avatarLook = String(look)
+  localStore.setItem('avatarLook', String(look))
   me.setLook(look)
 }
 const me = avatar(scene, shirt, towel, look),
@@ -136,7 +139,7 @@ let area,
   track,
   ws,
   others = new Map(),
-  lastSend = 0
+  publishPose = posePublisher()
 let ladle = group(scene)
 box(ladle, 0, 0, 0.32, 0.048, 0.045, 0.73, 0xc27c45)
 const cup = group(ladle, 0, 0, 0.746)
@@ -183,7 +186,7 @@ const eggSound = new Audio('/sauna/audio/egg-crack.mp3')
 let updateShop
 const mixer = $('mixer')
 const volume = $('songVolume')
-volume.value = localStorage.songVolume ?? volume.value
+volume.value = localStore.getItem('songVolume') ?? volume.value
 function adjustMix() {
   volume.nextElementSibling.textContent = volume.value + '%'
   drinkSound.volume = eggSound.volume = quiet ? 0 : volume.valueAsNumber / 100
@@ -191,7 +194,7 @@ function adjustMix() {
   if (ctx) master.gain.setTargetAtTime(level, ctx.currentTime, 0.064)
 }
 volume.oninput = () => {
-  localStorage.songVolume = volume.value
+  localStore.setItem('songVolume', volume.value)
   adjustMix()
 }
 document.addEventListener('pointerdown', (e) => {
@@ -256,7 +259,7 @@ function tools() {
   soundButton.setAttribute('aria-pressed', String(!quiet))
   soundButton.onclick = () => {
     quiet = !quiet
-    localStorage.setItem('xauna.muted', quiet ? '1' : '0')
+    localStore.setItem('xauna.muted', quiet ? '1' : '0')
     if (!quiet && player) unlockSound()
     music()
     tools()
@@ -268,8 +271,8 @@ function tools() {
 function wear(i, j) {
   shirt = i
   towel = j
-  localStorage.shirt = shirt
-  localStorage.towel = towel
+  localStore.setItem('shirt', shirt)
+  localStore.setItem('towel', towel)
   me.dress(shirt, towel)
 }
 const chat = createChat({
@@ -315,6 +318,7 @@ const letters = createLetters({
 })
 let bath = null
 const baths = bathRooms({
+  reconnect: () => ws?.close(),
   icon,
   panel,
   show,
@@ -729,7 +733,7 @@ function faceRoute(blend) {
 $('where').onclick = map
 function fitting(store) {
   show(store ? '온기 상점' : '갈아입기', '')
-  viewer ??= studio(renderer)
+  viewer ??= studio()
   viewer.model.dress(shirt, towel)
   viewer.model.setLook(look)
   viewer.model.accessorize(...rest.equipped)
@@ -1289,16 +1293,12 @@ function frame(now) {
     if (rooms[id]) $('bottom').append(rest.button)
     lastText = info
   }
-  if (now - lastSend > 85 && ws.readyState === 1) {
-    ws.send(
-      JSON.stringify(
-        solo
-          ? [-2, 0, 0, 0, 0, 0, 0, 0]
-          : [id, pos.x, pos.z, me.rotation.y, shirt, towel, +sit, +pouring, ...rest.equipped, look, ...(eggTime && !pair ? [0, eggTime] : drink ? [drink] : [])],
-      ),
-    )
-    lastSend = now
-  }
+  publishPose(ws, now, () =>
+    solo
+      ? [-2, 0, 0, 0, 0, 0, 0, 0]
+      : [id, pos.x, pos.z, me.rotation.y, shirt, towel, +sit, +pouring, ...rest.equipped, look,
+          ...(eggTime && !pair ? [0, eggTime] : drink ? [drink] : [])],
+  )
   for (let [k, o] of others) {
     let [n, xx, zz, r, , , s, p] = o.data
     if (solo || id !== n || now - o.last > 4000) {
@@ -1511,3 +1511,4 @@ addEventListener('hashchange', openRoom)
 openRoom()
 requestAnimationFrame(frame)
 $('load').remove()
+openMailLink(location, history, () => openMatch(panel, show))

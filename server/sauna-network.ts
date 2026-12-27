@@ -12,7 +12,10 @@ export function network(
     ready = !connect,
     starting = false,
     link: Link | undefined
-  const peers = new Map<string, { seen: number; guests: Guest[]; version: number }>()
+  const peers = new Map<
+    string,
+    { seen: number; guests: Guest[]; version: number; sent: Map<string, number> }
+  >()
   const recent = new Map<string, number>()
   let timer: NodeJS.Timeout | undefined
   let last = '',
@@ -39,12 +42,32 @@ export function network(
     }
     const old = peers.get(event.node)
     if (old && old.version >= event.seq) return
-    peers.set(event.node, { seen: now, version: event.seq, guests: event.guests })
-    for (const g of old?.guests ?? []) {
-      if (!event.guests.some((next) => next.id === g.id && next.scope === g.scope))
-        emit(g.scope, { id: g.id, gone: true })
+    const previous = new Map(old?.guests.map((g) => [g.id, g]))
+    const sent = new Map<string, number>()
+    peers.set(event.node, { seen: now, version: event.seq, guests: event.guests, sent })
+    for (const g of event.guests) {
+      const prior = previous.get(g.id)
+      previous.delete(g.id)
+      if (prior && prior.scope !== g.scope) emit(prior.scope, { id: prior.id, gone: true })
+      if (!g.a) continue
+      const at = old?.sent.get(g.id)
+      const pose = prior?.a
+      // One moving guest causes a whole-node snapshot. Don't redraw everyone else.
+      if (
+        at !== undefined &&
+        now - at < 1500 &&
+        prior?.scope === g.scope &&
+        pose &&
+        pose.length === g.a.length &&
+        g.a.every((v, i) => v === pose[i])
+      ) {
+        sent.set(g.id, at)
+        continue
+      }
+      sent.set(g.id, now)
+      emit(g.scope, { id: g.id, a: g.a })
     }
-    for (const g of event.guests) if (g.a) emit(g.scope, { id: g.id, a: g.a })
+    for (const g of previous.values()) emit(g.scope, { id: g.id, gone: true })
     if (
       !old ||
       old.guests.length !== event.guests.length ||

@@ -278,7 +278,7 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
       button.className = 'flagChat'
       button.textContent = '신고'
       button.onclick = () => {
-        if (!confirm('이 메시지를 운영팀에 신고하고 내 화면에서 숨길까요?')) return
+        if (!confirm('수신 후 5분 이내의 메시지만 신고할 수 있어요. 신고 내용은 운영팀이 7일간 보관해요. 신고하고 내 화면에서 숨길까요?')) return
         if (!send({ type: 'report', ref: m.ref })) notify('채팅 연결을 확인해 주세요.')
       }
       name.append(button)

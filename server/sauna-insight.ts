@@ -154,6 +154,7 @@ async function resolveInsight(env: NodeJS.ProcessEnv, authorization: string, que
     if (data.status === 'ready' && typeof data.text === 'string' && data.text.trim())
       return { status: 'ready', text: data.text }
     if (action === 'replay' && data.status === 'empty') throw new Unavailable(404)
+    if (data.status === 'unavailable') throw new Unavailable(503)
     if (data.status === 'pending') return { status: 'pending' }
     if (action === 'claim' && data.status === 'generate') {
       if ('facts' in query) return { status: 'generate', facts: query.facts }

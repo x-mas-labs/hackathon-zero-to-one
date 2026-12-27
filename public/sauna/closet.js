@@ -2,9 +2,9 @@ import * as T from '/sauna/three.js'
 import { avatar } from './art.js'
 import { colors, sets, towels } from './costumes.js'
 import { designs, products } from './accessories.js'
-import { fittingRoom, thumbnails } from './fitting.js'
+import { fittingRoom } from './fitting.js'
 
-export function studio(renderer) {
+export function studio() {
   const scene = new T.Scene()
   const camera = new T.OrthographicCamera(-2, 2, 2, -2, 0.01, 30)
   scene.background = new T.Color('#c4b6a1')
@@ -15,7 +15,9 @@ export function studio(renderer) {
   scene.add(key, rim, new T.HemisphereLight(0xfffcf3, 0xdbc7b2, 1.49))
   fittingRoom(scene)
   const model = avatar(scene)
-  const images = thumbnails(renderer, model)
+  const images = [sets, towels, designs, designs].map((items, row) =>
+    items.map((_, column) => '/sauna/previews/' + row + '-' + column + '.webp'),
+  )
   const still = matchMedia('(prefers-reduced-motion: reduce)')
   let angle = 0.22,
     spin = angle,

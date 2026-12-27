@@ -53,6 +53,13 @@
     <p>연결을 끝내거나 연결된 마음을 지우면 같은 상대와 다시 이어지지 않도록, 두 계정의 식별자를 시즌이 끝나거나 둘 중 한 계정이 탈퇴할 때까지 보관합니다. 내 마음을 지워도 그때까지 남습니다.</p>
     <p>차단하면 다시 연결되지 않도록 두 계정의 식별자와 시각을 둘 중 한 계정이 탈퇴할 때까지 보관합니다. 신고하면 신고한 계정과 대상 계정, 고른 이유와 시각을 저장하며 대화 내용은 포함하지 않습니다. 탈퇴하면 신고 기록에서 해당 계정 정보를 지웁니다.</p>
 
+    <h2>X-AUNA 싸우나</h2>
+    <p>신고를 위해 연결별 최근 채팅을 최대 120건, 수신 후 5분까지 서버 메모리에 둡니다. 방을 떠나면 그 방의 기록을 지우고 공개 공간을 오갈 때는 전체 채팅만 유지합니다. 연결을 끊으면 모두 지웁니다. 신고한 내용과 대상, 공간, 시각 등 증거는 Vercel 비공개 저장소에 7일 만료로 보관합니다.</p>
+    <p>기본 풀이와 이용 내역은 이 탭의 방문 동안만 유지되고 키를 반납하면 지워집니다. 직접 선택하면 이 기기에 Google 계정별로 보관합니다. 손목키의 기본 풀이 보관·삭제 설정에서 기기 기록과 예전 공용 기록을 지울 수 있습니다.</p>
+    <p>미래의 X는 성인 여부 확인에 생년월일을 사용합니다. 출생 연도, 성별, 닉네임, 소개, 선호 조건, 취미, 일간과 오행, 동의 시각, 선택과 대화는 매칭을 위해 계정에 연결해 저장합니다. 등록을 삭제하면 해당 프로필과 연결된 선택·대화가 삭제됩니다. 일시정지 시에는 남아 있습니다.</p>
+    <p>AI 연애 풀이와 추천 이유를 요청하면 설정에 따라 OpenAI 또는 Google Gemini에 풀이 주제와 일간·오행 등 계산 결과나 공통 관심사를 전송합니다. 이름, 생년월일 원문, 계정 ID와 대화는 모델에 보내지 않습니다. 개인 연애 풀이 결과는 계정 삭제 시까지 저장합니다.</p>
+    <p>이메일 알림 결제 확인이 끝나지 않으면 주문 번호를 이 기기에 남겨 같은 계정에서 재확인할 수 있게 합니다. 운영 시 주문 번호별 처리 단계와 시각을 비공개 저장소에 7일 만료로 기록합니다. 계란까기 최고 기록은 기기 식별값의 해시, 표시 별명과 함께 저장하고 별명, 점수와 시간을 공개합니다.</p>
+
     <h2>마을과 게임</h2>
     <p>서버는 IP별 요청을 1분 단위로 집계하고 광장 접속 중 동시 연결 수를 셉니다. 캐릭터 위치와 동작은 같은 공간의 참여자에게 전송됩니다. 게임 서버는 상위 기록과 임의의 플레이어 ID를 메모리에 보관하고 무작위 별명과 점수를 공개합니다.</p>
     <p>마을 편지, 수집품, 게임 기록과 플레이어 ID는 브라우저에 남습니다. 기기의 사이트 데이터를 지우면 삭제됩니다. 선물 링크에는 편지 내용이 포함됩니다. 기기에서 편지를 지워도 링크를 가진 사람은 읽을 수 있습니다.</p>
@@ -100,6 +107,13 @@
     <p>We check the age rule with the two birth dates you enter and do not store the result. So that you can still block and report after the other person deletes their entry, we keep the account identifier of the person you were connected with until your own entry is deleted or the season ends. If that person deletes their account, the identifier remains until then but their account details are gone. We do not show it to either person.</p>
     <p>When you end a connection, or delete your entry while connected, we keep both account identifiers until the season ends or either account is deleted, so you are not matched with the same person again. They remain until then even if you delete your entry.</p>
     <p>When you block someone, we keep both account identifiers and the time until either account is deleted, so you are not matched again. A report stores the reporting and reported accounts, the selected reason and the time, but not the chat. Deleting an account removes that account from the report.</p>
+
+    <h2>X-AUNA sauna</h2>
+    <p>To support reports, the server holds up to 120 recent messages per connection for up to five minutes. Leaving a room clears its history. Global messages persist between public spaces until expiry or disconnect. Reported content, target, space and time are kept privately on Vercel with a seven-day expiry.</p>
+    <p>Basic readings and usage history stay in this tab until key return. You may opt into per-Google-account storage on this device and delete it or old shared records from reading settings.</p>
+    <p>Future X uses birth date to check age. Birth year, gender, nickname, introduction, preferences, hobbies, day stem, elements, consent time, choices and messages are linked to your account for matching. Removing the profile deletes its choices and conversations. Pausing retains them.</p>
+    <p>For requested AI readings or recommendations, OpenAI or Google Gemini may receive the topic, derived traits and shared interests, excluding names, raw birth dates, account IDs and chats. Personal AI readings are kept until account deletion.</p>
+    <p>Unresolved mail payment order IDs are kept on this device for same-account retries. Private order stage and time records have a seven-day expiry. Egg scores use a hashed player identifier and show the alias, score and time publicly.</p>
 
     <h2>Village and games</h2>
     <p>We count requests per IP in one-minute windows and track concurrent connections while you are in the plaza. Players in the same area see your avatar’s position and movements. The game server keeps top scores and random player IDs in memory and displays random nicknames and scores.</p>
@@ -149,6 +163,13 @@
     <p>年齢の条件は入力された2人の生年月日で確認し、結果は保存しません。相手が登録を削除した後もブロックや通報ができるように、つながった相手のアカウント識別子を、自分の登録が削除されるかシーズンが終わるまで保管します。相手が退会しても識別子はその時点まで残りますが、アカウント情報は削除されます。この情報は誰にも表示しません。</p>
     <p>つながりを終了するか、つながっている状態で登録を削除すると、同じ相手と再びつながらないように、双方のアカウント識別子をシーズンが終わるかどちらかが退会するまで保管します。ご自身の登録を削除しても、その時点まで残ります。</p>
     <p>ブロックすると、再びつながらないように双方のアカウント識別子と日時を、どちらかが退会するまで保管します。通報すると、通報した側と対象のアカウント、選んだ理由、日時を保存します。会話の内容は含みません。退会すると、通報記録からそのアカウントの情報を削除します。</p>
+
+    <h2>X-AUNA サウナ</h2>
+    <p>通報のため、サーバーは接続ごとに直近120件までのチャットを受信後5分間メモリに保持します。退室時にその部屋の履歴を消し、公開空間の移動時は全体チャットだけを残します。切断時にすべて消去します。通報内容、対象、場所、時刻などは Vercel の非公開ストレージに7日の有効期限で保管します。</p>
+    <p>基本鑑定と利用履歴は鍵を返すまでこのタブに保持します。選択した場合は端末に Google アカウント別に保存し、鑑定設定から旧共有履歴とともに削除できます。</p>
+    <p>未来の X は生年月日で成人確認を行い、出生年、性別、ニックネーム、自己紹介、希望条件、趣味、日干と五行、同意時刻、選択と会話をアカウントに紐づけます。登録を削除すると関連する選択と会話も消えます。一時停止では保持します。</p>
+    <p>AI 鑑定や推薦理由を依頼すると、設定により OpenAI または Google Gemini にテーマ、計算結果や共通の趣味を送ります。名前、生年月日そのもの、アカウント ID、会話は送りません。個人の AI 鑑定結果は退会まで保持します。</p>
+    <p>メール通知の未確認決済は同じアカウントで照会できるよう注文番号を端末に残します。注文別の処理段階と時刻は非公開で7日の有効期限を設定します。卵ゲームは識別子のハッシュと最高記録を保存し、別名、点数、時間を公開します。</p>
 
     <h2>村とゲーム</h2>
     <p>IP アドレスごとにリクエスト数を1分単位で集計し、広場への接続中は同時接続数を数えます。同じ場所にいる人にはキャラクターの位置と動きが表示されます。ゲームサーバーは上位のスコアとランダムなプレイヤー ID をメモリに保持し、ランダムなニックネームとスコアを公開します。</p>

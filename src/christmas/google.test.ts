@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
 const auth = vi.hoisted(() => ({
+  onAuthStateChange: vi.fn(),
   getSession: vi.fn(),
   getUser: vi.fn(),
   signInWithOAuth: vi.fn(),
@@ -55,4 +56,24 @@ it.each(['google', 'email'])('validates the server provider %s after receiving a
   window.dispatchEvent(new StorageEvent('storage', { key, newValue: 'ok' }))
   if (provider === 'google') await expect(pending).resolves.toBe('test-id')
   else await expect(pending).rejects.toThrow('로그인')
+})
+
+it('clears visit readings on account switch and sign-out, retaining the first guest sign-in', async () => {
+  vi.stubEnv('VITE_SUPABASE_URL', 'https://demo.supabase.co')
+  vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', 'sb_publishable_example')
+  await import('./google')
+  const emit = auth.onAuthStateChange.mock.calls.at(-1)![0]
+  const clear = vi.fn()
+  window.addEventListener('xauna-user-left', clear)
+  try {
+    emit('INITIAL_SESSION', null)
+    emit('SIGNED_IN', { user: { id: 'a' } })
+    emit('TOKEN_REFRESHED', { user: { id: 'a' } })
+    expect(clear).not.toHaveBeenCalled()
+    emit('SIGNED_IN', { user: { id: 'b' } })
+    emit('SIGNED_OUT', null)
+    expect(clear).toHaveBeenCalledTimes(2)
+  } finally {
+    window.removeEventListener('xauna-user-left', clear)
+  }
 })

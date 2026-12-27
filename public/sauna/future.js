@@ -194,6 +194,7 @@ async function account() {
   let owner = await api.currentGoogleUser()
   return {
     get owner() { return owner },
+    onAccountChange: api.onAccountChange,
     async request(cmd, payload) {
       if (!owner) owner = await api.requireGoogle()
       return api.futureRequest(owner, cmd, payload)
@@ -221,7 +222,7 @@ async function person(talk, state, peer, request, owner) {
     (common.length ? '공통 관심사 · ' + common.join(', ') : npc('future.person.6'))
   const options = [
     ['insight', '추천 이유 더 보기'],
-    ...(peer.lines
+    ...(peer.paired || peer.lines
       ? [['chat', '서로 수락 · 대화 열기']]
       : peer.liked
         ? []
@@ -244,11 +245,13 @@ async function person(talk, state, peer, request, owner) {
     }
   } while (cmd === 'insight')
   if (cmd !== 'chat') return cmd ? request(cmd, { token }) : state
-  while (peer?.lines) {
-    const body = await talk.ask(peer.name + '님과의 대화 · ' + peer.lines.length + '/100', {
+  // Legacy servers embed lines on the card. Compact lists never include chat contents.
+  let chat = peer.lines ? { lines: peer.lines, total: peer.lines.length } : await request('chat', { token })
+  while (chat?.lines) {
+    const body = await talk.ask(peer.name + '님과의 대화 · ' + chat.total + '/100', {
       fields:
         '<div class="futureCard">' +
-        (peer.lines
+        (chat.lines
           .slice(-10)
           .map((l) => safe((l.mine ? '나' : peer.name) + ' · ' + l.body))
           .join('<br>') || npc('future.person.9')) +
@@ -259,24 +262,32 @@ async function person(talk, state, peer, request, owner) {
         [null, '목록으로'],
       ],
       read: (form) =>
-        peer.lines.length >= 100
+        chat.total >= 100
           ? { error: npc('future.person.10') }
           : form.elements.line.value.trim()
             ? { value: form.elements.line.value.trim() }
             : { error: npc('future.person.11') },
     })
     if (body === null) break
-    state = await request(body ? 'send' : 'load', { token, body })
-    peer = state.people?.find((v) => v.token === token)
+    const result = await request(body ? 'send' : 'chat', { token, body })
+    if (result?.people) {
+      state = result
+      const lines = state.people.find((v) => v.token === token)?.lines
+      chat = lines && { lines, total: lines.length }
+    } else chat = result
   }
-  return state
+  return chat?.lines ? state : request('load')
 }
 
 export async function future(talk, name, getChart, beforeRegistration) {
+  let unsubscribe
   try {
     const api = await account()
+    unsubscribe = api.onAccountChange?.((next) => {
+      if (api.owner && next !== api.owner) talk.discard()
+    })
     const request = (cmd, payload = {}) =>
-      talk.wait(npc('future.future.1'), api.request(cmd, payload))
+      talk.wait(npc('future.future.1'), api.request(cmd, { ...payload, compact: true }))
     let state = api.owner ? await request('load') : null
     if (
       !api.owner &&
@@ -307,8 +318,9 @@ export async function future(talk, name, getChart, beforeRegistration) {
         [
           ...people.map((v) => [
             v,
-            v.name + (v.lines ? ' · 대화 가능' : v.liked ? ' · 답변 대기' : ' · ' + v.title),
+            v.name + (v.paired || v.lines ? ' · 대화 가능' : v.liked ? ' · 답변 대기' : ' · ' + v.title),
           ]),
+          ...(state.next ? [['matches', '다음 대화 보기']] : []),
           ['load', '새로고침'],
           ['edit', '내 답변 수정'],
           state.paused ? ['resume', '소개 재개'] : ['pause', '소개 잠시 멈추기'],
@@ -318,6 +330,7 @@ export async function future(talk, name, getChart, beforeRegistration) {
       )
       if (!cmd) return
       if (typeof cmd === 'object') state = await person(talk, state, cmd, request, api.owner)
+      else if (cmd === 'matches') state = await request('matches', { after: state.next })
       else if (cmd === 'edit') {
         const data = await edit(talk, name, await getChart(), state.profile)
         if (data) state = await request('save', data)
@@ -338,5 +351,7 @@ export async function future(talk, name, getChart, beforeRegistration) {
         ? npc('future.future.8')
         : npc('future.future.9'),
     )
+  } finally {
+    unsubscribe?.()
   }
 }

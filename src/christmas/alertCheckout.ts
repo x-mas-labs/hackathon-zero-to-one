@@ -2,6 +2,16 @@ import { client } from './google'
 import { locale, t, type Locale } from './locale'
 
 const storageKey = 'merry.alert.order'
+const pendingKey = (owner: string) => 'xauna.pendingMail.' + owner
+export function pendingOrder(owner: string) {
+  try { return localStorage.getItem(pendingKey(owner)) } catch { return null }
+}
+function remember(owner: string, orderId: string, clear = false) {
+  try {
+    if (!clear) localStorage.setItem(pendingKey(owner), orderId)
+    else if (pendingOrder(owner) === orderId) localStorage.removeItem(pendingKey(owner))
+  } catch { /* Same-tab retries still have the order in session storage. */ }
+}
 const inbox = '/?mailbox=inbox&lang=' + locale
 
 async function payment(owner: string, input: object) {
@@ -17,6 +27,7 @@ async function payment(owner: string, input: object) {
 }
 
 export async function startAlertCheckout(owner: string, sealedAt: string, language: Locale) {
+  if (pendingOrder(owner)) throw Error('Check the previous order first')
   const order = await payment(owner, { action: 'order', sealedAt, language })
   if (!order.orderId || order.amount !== 990 || !order.clientKey) throw new Error('Invalid order')
   sessionStorage.setItem(
@@ -26,12 +37,26 @@ export async function startAlertCheckout(owner: string, sealedAt: string, langua
   location.assign('/alert-checkout.html')
 }
 
+export async function recoverOrder(owner: string) {
+  const orderId = pendingOrder(owner)
+  if (!orderId) throw Error('Missing order')
+  const result = await payment(owner, { action: 'recover', orderId, amount: 990 })
+  if (result.paid !== true && result.canceled !== true) throw Error('Unconfirmed')
+  remember(owner, orderId, true)
+  try {
+    const current = JSON.parse(sessionStorage.getItem(storageKey) || 'null')
+    if (current?.orderId === orderId) sessionStorage.removeItem(storageKey)
+  } catch { /* The server has already resolved this order. */ }
+  return result.paid === true
+}
+
 // Remove provider parameters from history before loading the mailbox or rendering a link.
 export function paymentReturn() {
   const params = new URLSearchParams(location.search)
   const status = params.get('alertPayment')
   if (!status) return
-  history.replaceState(null, '', inbox)
+  const recovering = status === 'recover'
+  history.replaceState(null, '', status === 'success' || recovering ? inbox + '&alertPayment=recover' : inbox)
   const main = document.createElement('main')
   main.className = 'panel stack'
   const title = document.createElement('h1')
@@ -50,7 +75,7 @@ export function paymentReturn() {
     message.textContent = t('결제를 확인하고 있어요.', 'Checking payment.', '決済を確認しています。')
     try {
       const order = JSON.parse(sessionStorage.getItem(storageKey) || 'null')
-      if (status !== 'success') {
+      if (status !== 'success' && !recovering) {
         sessionStorage.removeItem(storageKey)
         message.textContent = t(
           '결제를 완료하지 않았어요.',
@@ -61,18 +86,21 @@ export function paymentReturn() {
       }
       if (
         !order?.owner ||
-        params.get('orderId') !== order.orderId ||
-        params.get('amount') !== '990' ||
-        !params.get('paymentKey')
+        !order.orderId ||
+        (!recovering && (params.get('orderId') !== order.orderId ||
+          params.get('amount') !== '990' || !params.get('paymentKey')))
       )
         throw new Error()
+      remember(order.owner, order.orderId)
       const result = await payment(order.owner, {
-        action: 'confirm',
+        action: recovering ? 'recover' : 'confirm',
         orderId: order.orderId,
         amount: 990,
-        paymentKey: params.get('paymentKey'),
+        paymentKey: recovering ? undefined : params.get('paymentKey'),
       })
       if (result.paid !== true && result.canceled !== true) throw new Error()
+      remember(order.owner, order.orderId, true)
+      history.replaceState(null, '', inbox)
       sessionStorage.removeItem(storageKey)
       message.textContent = result.paid
         ? t(
@@ -81,9 +109,9 @@ export function paymentReturn() {
             '990ウォンの決済を確認しました。郵便受けで通知設定をご確認ください。',
           )
         : t(
-            '알림을 등록할 수 없어 결제를 취소했어요.',
-            'We canceled the payment because the alert was unavailable.',
-            '通知を登録できなかったため、決済を取り消しました。',
+            '결제가 취소됐거나 만료됐어요.',
+            'The payment was canceled or expired.',
+            '決済はキャンセルまたは期限切れになりました。',
           )
     } catch {
       message.textContent = t(

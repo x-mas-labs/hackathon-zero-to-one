@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { elements, resetVisitChart, wristService } from '../../public/sauna/fortune.js'
-import { conversation } from '../../public/sauna/talk.js'
+import { conversation, Left } from '../../public/sauna/talk.js'
 import { future } from '../../public/sauna/future.js'
 import * as match from '../../src/SaunaMatch'
 
@@ -48,6 +48,7 @@ async function finishFallback() {
 }
 
 beforeEach(() => {
+  sessionStorage.clear()
   resetVisitChart()
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -84,13 +85,13 @@ it('keeps the reading on canceled login without generating or changing usage', a
   google.currentGoogleUser.mockResolvedValue(null)
   google.requireGoogle.mockRejectedValue(Error('cancel'))
   const { done } = await openReading()
-  const before = localStorage.getItem('xauna.readings.v1')
+  const before = sessionStorage.getItem('xauna.readings.visit')
   await click('나의 연애 스타일')
   await click('Google로 로그인')
   await finishFallback()
   await done
   expect(request).not.toHaveBeenCalled()
-  expect(localStorage.getItem('xauna.readings.v1')).toBe(before)
+  expect(sessionStorage.getItem('xauna.readings.visit')).toBe(before)
 })
 
 it('sends only derived facts on a double tap and hides the private text on account change', async () => {
@@ -155,11 +156,11 @@ it.each([429, 503, 200, 'network'])('returns to the free rule reading on %s', as
   if (typeof failure === 'number') request.mockResolvedValue(Response.json({ text: '' }, { status: failure }))
   else request.mockRejectedValue(Error('offline'))
   const { done } = await openReading()
-  const before = localStorage.getItem('xauna.readings.v1')
+  const before = sessionStorage.getItem('xauna.readings.visit')
   await click('반복하기 쉬운 연애 패턴')
   await finishFallback()
   await done
-  expect(localStorage.getItem('xauna.readings.v1')).toBe(before)
+  expect(sessionStorage.getItem('xauna.readings.visit')).toBe(before)
 })
 
 it('reopens from the wristband with unknown time and no second gender question', async () => {
@@ -258,4 +259,26 @@ it('requests a reason by candidate token only and keeps mutual chat accessible',
   await click('목록으로')
   await click('대청으로')
   await done
+})
+
+it('loads later conversations separately and erases the current chat and history after an account change', async () => {
+  const { profile } = state
+  const compact = { ...peer, paired: true, lines: undefined }
+  futureRequest.mockResolvedValueOnce({ profile, people: [], next: 'cursor' })
+    .mockResolvedValueOnce({ profile, people: [compact] })
+    .mockResolvedValueOnce({ total: 99, lines: [{ mine: false, body: '비공개 메시지' }] })
+  const done = future(visit(), '손님', vi.fn())
+  await click('다음 대화 보기')
+  await click(/이름 · 대화 가능/)
+  await click(/대화 열기/)
+  await screen.findByLabelText('메시지')
+  expect(futureRequest).toHaveBeenLastCalledWith('owner', 'chat', { compact: true, token: 'candidate' })
+  expect(document.body).toHaveTextContent('비공개 메시지')
+  expect(document.body).toHaveTextContent('99/100')
+  await click(/이전 대화/)
+  changeAccount()
+  await expect(done).rejects.toBeInstanceOf(Left)
+  expect(document.body).not.toHaveTextContent('비공개 메시지')
+  expect(document.body).not.toHaveTextContent('이름')
+  expect(screen.queryByLabelText('메시지')).toBeNull()
 })

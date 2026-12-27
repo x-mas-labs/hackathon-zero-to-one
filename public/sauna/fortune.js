@@ -1,3 +1,5 @@
+import { loadMatch } from './match.js'
+import { clearVisitReadings, historyRows, writeRows, removeRows, enableShelf, accountShelf, readingRevision, legacyReading, removeLegacy } from './reading-storage.js'
 import { npc } from './npc-lines.js'
 import { birthClock, regions } from './birth-clock.js'
 import { readDate, reading, pillars } from './saju.js'
@@ -18,16 +20,8 @@ const topics = {
   work: ['직업운', '몰입할 수 있는 환경'],
   school: ['학업운', '나의 공부 리듬'],
 }
-const key = 'xauna.readings.v1'
 function records() {
-  try {
-    const items = JSON.parse(localStorage.getItem(key) || '[]')
-    return Array.isArray(items)
-      ? items.filter((r) => r && Object.hasOwn(topics, r.id) && typeof r.code === 'string')
-      : []
-  } catch {
-    return []
-  }
+  return historyRows().filter(r => Object.hasOwn(topics, r.id))
 }
 export function rate(id, history) {
   if (id === 'love') return '항상 무료'
@@ -38,6 +32,15 @@ export function rate(id, history) {
 
 let current
 let chartOwner, releaseOwner
+function closeReadings() {
+  resetVisitChart()
+  window.dispatchEvent(new Event('xauna-shelf-closed'))
+}
+if (typeof window !== 'undefined') window.addEventListener('xauna-user-left', () => {
+  if (accountShelf()) return // The active account shelf has its own owner listener.
+  clearVisitReadings()
+  closeReadings()
+})
 function bindOwner(chart, api, owner) {
   if (current !== chart) return false
   if (chartOwner) {
@@ -80,7 +83,7 @@ async function chart(talk, reset = false, matching = false) {
           <label><input type="radio" name="gender" value="" checked><span>나중에</span></label>
         </div>
       </fieldset>
-      <small>성별은 인연을 찾을 때만 써요. 오행은 기기에서 계산하고 기본 풀이와 무료 횟수는 이 브라우저에 저장해요.</small>`,
+      <small>성별은 인연을 찾을 때만 써요. 오행은 기기에서 계산해요. 기본 풀이는 키를 반납하면 사라져요. 손목키에서 계정별 기기 보관을 선택할 수 있어요.</small>`,
       prepare(form) {
         if (current) {
           form.elements.date.value = isoDate(current.birth)
@@ -123,7 +126,7 @@ async function chart(talk, reset = false, matching = false) {
       saved.notes = notes
       saved.text = current.explanation.text
       try {
-        localStorage.setItem(key, JSON.stringify(history))
+        writeRows(history)
       } catch {
         // Keep the original history intact when storage is unavailable.
       }
@@ -178,12 +181,13 @@ function interpretation(c, id, i, partner) {
 async function display(talk, item, save = false, choices) {
   let saved = true
   const line = item.title + '\n' + item.subject + '\n' + item.text
+  const revision = readingRevision()
   const onReveal = () => {
-    if (!save) return
+    if (!save || revision !== readingRevision()) return
     try {
       const history = records()
       if (!history.some((r) => r.code === item.code))
-        localStorage.setItem(key, JSON.stringify([...history, item]))
+        writeRows([...history, item])
     } catch {
       saved = false
     }
@@ -218,7 +222,7 @@ async function openReading(talk, id, index, partner) {
   const c = await chart(talk)
   const code = await readingCode(c, id, index, partner)
   const history = records()
-  const old = history.find((r) => r.code === code)
+  const old = history.find((r) => r.code === code) ?? legacyReading(code)
   if (old) {
     await display(talk, old)
     return true
@@ -352,7 +356,7 @@ export async function elements(talk, name, reset = false) {
   const c = await chart(talk, reset)
   talk.card(elementCard(c) + matchSteps(1))
   const code = await readingCode(c, 'basic', 0)
-  const basic = records().find((r) => r.code === code)
+  const basic = records().find((r) => r.code === code) ?? legacyReading(code)
   const free = rate('basic', records()).includes('무료')
   const label = basic
     ? '지난 종합 사주 다시 보기 · 무료'
@@ -391,6 +395,47 @@ export async function elements(talk, name, reset = false) {
   if (await nextStep(talk, c, match)) await future(talk, name, () => chart(talk))
 }
 
+async function manageReadings(talk) {
+  const save = !accountShelf()
+  const action = await talk.choose(
+    save ? '키 반납 전까지 이 탭에만 보관해요. 개인 기기라면 지금까지의 풀이와 이후 기록을 로그인한 계정별로 이 브라우저에 보관할 수 있어요. 공용 기기에서는 저장하지 마세요.'
+      : '이 브라우저의 내 계정 보관함을 사용하고 있어요. 서버의 연애 풀이는 별도로 관리해요.',
+    [
+      ...(save ? [['save', 'Google 계정 확인 후 이 기기에 보관']] : []),
+      ['delete', save ? '이번 방문의 기본 풀이 삭제' : '이 기기의 내 기본 풀이 삭제'],
+      ['legacy', '예전 공용 기기 기록 정리'],
+      [null, '돌아가기', true],
+    ],
+  )
+  if (!action) return
+  try {
+    if (action === 'save') {
+      const api = await talk.wait('계정을 확인하고 있어요.', loadMatch())
+      let owner = await talk.wait('로그인 상태를 확인하고 있어요.', api.currentGoogleUser())
+      if (!owner) {
+        if (!await talk.choose('내 계정으로 로그인해 주세요.', [[true, 'Google로 로그인'], [false, '취소', true]])) return
+        owner = await talk.wait('로그인을 기다리고 있어요.', api.requireGoogle())
+      }
+      if (!await talk.choose('이 기기에서 현재 계정으로 이번 방문의 기본 풀이를 보관할까요?', [[true, '보관하기'], [false, '취소', true]])) return
+      await talk.wait('보관함을 여는 중이에요.', enableShelf(api, owner, closeReadings))
+      await talk.say('이 기기의 내 보관함을 열었어요. 키를 반납하면 다시 계정을 확인해야 해요.')
+      return
+    }
+    const warning = action === 'legacy'
+      ? '이전 버전에서 이 브라우저에 함께 저장한 모든 기본 풀이를 삭제해요. 다른 사람의 기록도 포함될 수 있어요. 되돌릴 수 없어요.'
+      : '기본 풀이와 이용 기록을 지우면 되돌릴 수 없어요. 계정에 저장한 연애 풀이는 유지돼요.'
+    if (await talk.choose(warning, [[true, '기록 삭제'], [false, '취소', true]])) {
+      if (action === 'legacy') removeLegacy()
+      else removeRows()
+      resetVisitChart()
+      await talk.say('기록을 삭제했어요.')
+    }
+  } catch (error) {
+    if (error instanceof Left) throw error
+    await talk.say('계정과 기기 저장 공간을 확인한 뒤 다시 시도해 주세요.')
+  }
+}
+
 async function library(talk, name) {
   for (;;) {
     const history = records()
@@ -399,10 +444,15 @@ async function library(talk, name) {
       loveOption,
       ...Object.entries(topics).map(([id, [title]]) => [id, title + '  /  ' + rate(id, history)]),
       ['past', '지난 풀이 보관함 · 다시 보기 무료'],
+      ['storage', '기본 풀이 보관·삭제 설정'],
       ...(current ? [['reset', '생일 다시 입력']] : []),
       [null, '대청으로', true],
     ])
     if (!id) return
+    if (id === 'storage') {
+      await manageReadings(talk)
+      continue
+    }
     if (id === 'insight') {
       await loveReadings(talk, await chart(talk))
       continue
@@ -465,7 +515,16 @@ async function library(talk, name) {
 export async function wristService(panel, show, name, match) {
   show(match ? '미래의 X' : '나의 사주', '<div id="deskTalk"></div>')
   const talk = conversation(panel.querySelector('#deskTalk'))
-  panel.addEventListener('close', talk.leave, { once: true })
+  const hide = () => {
+    talk.leave()
+    panel.querySelector('#deskTalk')?.replaceChildren()
+    if (panel.open) panel.close()
+  }
+  window.addEventListener('xauna-shelf-closed', hide)
+  panel.addEventListener('close', () => {
+    window.removeEventListener('xauna-shelf-closed', hide)
+    talk.leave()
+  }, { once: true })
   try {
     if (match)
       await future(

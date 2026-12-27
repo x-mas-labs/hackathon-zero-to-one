@@ -46,6 +46,17 @@ describe('application entrypoint', () => {
     }
   })
 
+  it('ships pre-rendered shop images without runtime pixel readback', () => {
+    for (const [row, count] of [5, 6, 8, 8].entries()) {
+      for (let column = 0; column < count; column++) {
+        const file = resolve(repositoryRoot, 'public/sauna/previews', row + '-' + column + '.webp')
+        expect(readFileSync(file).toString('ascii', 8, 12)).toBe('WEBP')
+      }
+    }
+    expect(readFileSync(resolve(repositoryRoot, 'public/sauna/fitting.js'), 'utf8'))
+      .not.toContain('readRenderTargetPixels')
+  })
+
   it('declares a Pages-portable favicon that ships with the build', () => {
     const sourceDocument = new DOMParser().parseFromString(
       readFileSync(resolve(repositoryRoot, 'index.html'), 'utf8'),
@@ -53,8 +64,8 @@ describe('application entrypoint', () => {
     )
 
     expect(
-      sourceDocument.querySelector('link[rel="icon"][href="/sauna/x-auna.png"]'),
+      sourceDocument.querySelector('link[rel="icon"][href="/sauna/x-auna-small.png"]'),
     ).not.toBeNull()
-    expect(existsSync(resolve(repositoryRoot, 'public/sauna/x-auna.png'))).toBe(true)
+    expect(existsSync(resolve(repositoryRoot, 'public/sauna/x-auna-small.png'))).toBe(true)
   })
 })

@@ -9,6 +9,7 @@ import { directory, blobStore, memoryStore, type Store, type Bath } from './saun
 import { realtime, type Connect, type Scope } from './sauna-relay.js'
 import { network } from './sauna-network.js'
 
+const evidenceTTL = 5 * 60_000
 const roof = 10
 const topics = ['연애', '인간관계', '일과 진로', '가족', '마음 건강', '자유 고민']
 
@@ -24,11 +25,13 @@ class Visitor extends WebSocket {
   lease = ''
   until = 0
   busy = false
-  evidence = new Map<string, Record<string, unknown>>()
+  evidence = new Map<string, Record<string, unknown> & { expires: number }>()
+  lastPoseAt = 0
   blocked = new Set<string>()
   evict?: () => void
   snackInvite?: { type: 'egg' | 'cheers'; from: string; nonce: string; until: number }
   snackCooldown = 0
+  removalsPending = 0
   pose?: number[]
   get scope() {
     return this.bath?.id ?? this.room
@@ -49,12 +52,66 @@ export function attachSauna(
     presence,
     dispatch,
   )
+  const scopes = new Map<Scope, Set<Visitor>>()
+  const pendingKicks = new Map<string, () => void>()
+  function evict(scope: Scope, lease: string) {
+    const target = members(scope).find((p) => p.lease === lease)
+    if (!target) return false
+    target.evict?.()
+    return true
+  }
+  function confirmKick(s: Visitor, scope: string, lease: string, until: number) {
+    const status = { removed: false, waiting: false }
+    if (evict(scope, lease)) return { removed: true, waiting: false }
+    // A relay receipt alone does not mean the other node stopped delivering chat.
+    // Only the owning node can confirm. Otherwise the revoked lease must expire.
+    const nonce = crypto.randomUUID()
+    const current = s.lease
+    s.removalsPending++
+    const done = () => {
+      clearTimeout(timer)
+      clearInterval(retry)
+      pendingKicks.delete(nonce)
+      s.off('close', done)
+    }
+    const finish = () => {
+      done()
+      status.removed = true
+      if (s.lease !== current) return
+      s.removalsPending--
+      if (status.waiting && !s.removalsPending)
+        deliver(s, { type: 'bath', removed: true, removalComplete: true })
+    }
+    const notify = () => void bridge.message(scope, { type: 'evict', lease, nonce })
+    let attempts = 1
+    const retry = setInterval(() => {
+      notify()
+      if (++attempts >= 3) clearInterval(retry)
+    }, 1500).unref()
+    const timer = setTimeout(finish, Math.max(0, until - Date.now())).unref()
+    s.once('close', done)
+    pendingKicks.set(nonce, finish)
+    notify()
+    return status
+  }
   function dispatch(scope: Scope | null, packet: Record<string, unknown>, sender?: Visitor) {
     if (packet.type === 'evict') {
-      for (const p of online()) if (p.scope === scope && p.lease === packet.lease) p.evict?.()
+      if (typeof scope === 'string' && evict(scope, String(packet.lease)) && packet.nonce)
+        void bridge.message(scope, { type: 'evicted', nonce: packet.nonce })
       return
     }
-    for (const p of scope === null ? online().filter((p) => !p.bath) : members(scope)) {
+    if (packet.type === 'evicted') {
+      pendingKicks.get(String(packet.nonce))?.()
+      return
+    }
+    if (packet.type === 'refreshCards') letters.invalidate()
+    const recipients = scope === null ? online().filter((p) => !p.bath) : members(scope)
+    if (packet.a) {
+      const payload = JSON.stringify(packet)
+      for (const p of recipients) if (p !== sender && p.bufferedAmount < 16384) p.send(payload)
+      return
+    }
+    for (const p of recipients) {
       if (packet.type === 'egg' || packet.type === 'cheers') {
         if (p.guest !== packet.to && p.guest !== packet.from) continue
         if (packet.op === 'invite') {
@@ -71,7 +128,7 @@ export function attachSauna(
           continue
         }
         const ref = crypto.randomUUID()
-        p.evidence.set(ref, { ...packet, scope })
+        p.evidence.set(ref, { ...packet, scope, expires: Date.now() + evidenceTTL })
         if (p.evidence.size > 120) p.evidence.delete(p.evidence.keys().next().value!)
         deliver(p, { ...packet, ref })
       } else deliver(p, packet)
@@ -118,6 +175,9 @@ export function attachSauna(
   }
   let renewing = false
   const leases = setInterval(async () => {
+    const now = Date.now()
+    for (const p of ws.clients)
+      for (const [key, m] of p.evidence) if (m.expires <= now) p.evidence.delete(key)
     const seated = [...ws.clients].filter((p) => p.bath && p.readyState === 1)
     for (const p of seated) if (p.until <= Date.now()) p.terminate()
     if (renewing || !seated.some((p) => p.until - Date.now() < 35000)) return
@@ -137,8 +197,17 @@ export function attachSauna(
     }
   }, 2000)
   leases.unref()
-  function deliver(peer: Visitor, packet: unknown) {
-    if (peer.readyState === 1 && peer.bufferedAmount < 16384) peer.send(JSON.stringify(packet))
+  function deliver(peer: Visitor, packet: Record<string, unknown>) {
+    if (peer.readyState !== 1) return false
+    if (peer.bufferedAmount >= 16384) {
+      // Never silently drop an admission or leave the browser waiting for a control reply.
+      if (packet.type === 'bath') peer.terminate()
+      return false
+    }
+    peer.send(JSON.stringify(packet), (err) => {
+      if (err) peer.terminate()
+    })
+    return true
   }
 
   const management = perMinute(90)
@@ -148,7 +217,9 @@ export function attachSauna(
     )
   }
   function members(scope: string | number) {
-    return online().filter((p) => p.scope === scope)
+    return Array.from(scopes.get(scope) ?? []).filter(
+      (p) => p.readyState === 1 && (!p.bath || p.until > Date.now()),
+    )
   }
   function presence() {
     const people = online()
@@ -191,8 +262,19 @@ export function attachSauna(
     let recent: number[] = []
     function move(room: number, bath?: Bath) {
       const old = s.scope
+      const previous = scopes.get(old)
+      previous?.delete(s)
+      if (!previous?.size) scopes.delete(old)
+      for (const [key, m] of s.evidence)
+        if (m.scope !== null || room === -2 || bath) s.evidence.delete(key)
       s.room = room
       s.bath = bath
+      s.removalsPending = 0
+      if (room !== -2) {
+        const group = scopes.get(s.scope) ?? new Set<Visitor>()
+        group.add(s)
+        scopes.set(s.scope, group)
+      }
       s.snackInvite = undefined
       s.pose = undefined
       if (old !== -2) for (const p of members(old)) deliver(p, { id, gone: true })
@@ -251,12 +333,13 @@ export function attachSauna(
       }
       if (a?.type === 'report') {
         const m = s.evidence.get(a.ref)
-        if (!m || writes(s.ip))
+        if (!m || m.expires <= Date.now() || writes(s.ip))
           return deliver(s, {
             type: 'report',
             error: '신고할 수 없어요. 잠시 후 다시 시도해 주세요.',
           })
-        s.evidence.delete(a.ref)
+        if (m.reporting) return
+        m.reporting = true
         try {
           await report({
             kind: String(m.type),
@@ -267,9 +350,10 @@ export function attachSauna(
             sent: Number(m.sent),
             outfit: m.type === 'look' ? [m.shirt, m.towel, m.accessories] : undefined,
           })
+          s.evidence.delete(a.ref)
           deliver(s, { type: 'report', ref: a.ref })
         } catch {
-          s.evidence.set(a.ref, m)
+          m.reporting = false
           deliver(s, { type: 'report', error: '신고를 저장하지 못했어요. 다시 시도해 주세요.' })
         }
         return
@@ -289,17 +373,18 @@ export function attachSauna(
           if (s.bath && (a.op === 'members' || a.op === 'kick')) {
             const scope = s.bath.id,
               current = s.lease
+            let kick
             if (a.op === 'kick') {
               if (typeof a.peer !== 'string') return fail('참여자를 선택해 주세요.')
-              const lease = await registry.kick(current, a.peer)
-              if (!lease) return fail('방장만 다른 참여자를 내보낼 수 있어요.')
-              const event = { type: 'evict', lease }
-              dispatch(scope, event)
-              await bridge.message(scope, event)
+              const seat = await registry.kick(current, a.peer)
+              if (!seat) return fail('방장만 다른 참여자를 내보낼 수 있어요.')
+              kick = confirmKick(s, scope, seat.lease, seat.until)
             }
             const roster = await registry.roster(current)
-            if (s.lease === current)
-              deliver(s, { type: 'bath', roster: roster ?? [], removed: a.op === 'kick' })
+            if (s.lease === current) {
+              if (kick) kick.waiting = !kick.removed
+              deliver(s, { type: 'bath', roster: roster ?? [], removed: !!kick?.removed && !s.removalsPending, removing: s.removalsPending > 0 })
+            }
             return
           }
           if (a.op === 'join' && s.blocked.has(a.id))
@@ -325,9 +410,12 @@ export function attachSauna(
             release(lease)
             return fail('연결을 확인해 주세요.')
           }
+          if (!deliver(s, { type: 'bath', joined: result.bath, seat: result.seat.index })) {
+            release(lease)
+            return
+          }
           s.lease = lease
           s.until = result.seat.until
-          deliver(s, { type: 'bath', joined: result.bath, seat: result.seat.index })
           move(roof, result.bath)
         } catch {
           fail('방 목록을 갱신하지 못했어요. 다시 시도해 주세요.')
@@ -347,8 +435,11 @@ export function attachSauna(
           result = { error: '엽서를 처리하지 못했어요. 잠시 후 다시 시도해 주세요.' }
         }
         deliver(s, { type: 'postcard', request: a.request, ...result })
-        if ('changed' in result && result.changed)
-          for (const p of members(9)) if (p !== s) deliver(p, { type: 'refreshCards' })
+        if ('changed' in result && result.changed) {
+          const event = { type: 'refreshCards' }
+          for (const p of members(9)) if (p !== s) deliver(p, event)
+          void bridge.message(9, event)
+        }
         return
       }
       if (a?.type === 'chat' || a?.type === 'look') {
@@ -417,8 +508,13 @@ export function attachSauna(
       if (room !== s.room) move(room)
       if (room === -2) return
       if (s.snackInvite && !atSnack(s.snackInvite.type, a)) s.snackInvite = undefined
+      const prev = s.pose
+      const now = Date.now()
+      if (prev && now - s.lastPoseAt < 1500 && prev.length === a.length &&
+        a.every((v, i) => v === prev[i])) return
+      s.lastPoseAt = now
       s.pose = a
-      for (const peer of members(s.scope)) if (peer !== s) deliver(peer, { id, a })
+      dispatch(s.scope, { id, a }, s)
     })
     s.on('close', () => {
       leave()

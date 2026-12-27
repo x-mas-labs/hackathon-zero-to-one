@@ -5,6 +5,7 @@ vi.mock('./GenderSetting', () => ({ GenderSetting: () => null }))
 
 const makeClient = () => ({
   auth: {
+    onAuthStateChange: vi.fn(),
     getClaims: vi.fn(async () => ({ data: { claims: { sub: 'original', session_id: 'existing' } } })),
     signInWithOAuth: vi.fn(async () => ({ data: { url: 'https://demo.supabase.co/auth/v1/authorize' } })),
     exchangeCodeForSession: vi.fn(async () => ({ data: { session: {} }, error: null })),

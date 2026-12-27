@@ -1,3 +1,4 @@
+import { seatProximity } from './game-runtime.js'
 import { eggSnack, eggSeconds } from './eggSnack.js'
 import * as T from '/sauna/three.js'
 import { group, ball, mesh, cyl, dispose } from './art.js'
@@ -296,14 +297,13 @@ function details(actor) {
 
 export function roomReactions(room, visitor) {
   const rigs = new WeakMap()
-  const position = new T.Vector3(),
-    other = new T.Vector3()
+  const nearby = seatProximity(() => new T.Vector3())
   return {
     clear() {
       rigs.get(visitor)?.clear()
     },
     update(t, view, still, actors, drink, skin, eggTime = 0, pair) {
-      const seated = room === 1 ? actors.filter((a) => a.seated) : []
+      const closeSeats = room === 1 ? nearby(actors) : null
       for (const actor of actors) {
         if (!actor.rig) continue
         if (!rigs.has(actor))
@@ -315,22 +315,12 @@ export function roomReactions(room, visitor) {
         const rig = rigs.get(actor)
         const sipTime = actor === visitor ? drink : (actor.data?.[11] ?? 0)
         if (actor.moving || actor.pouring) rig.start = t
-        let near = false
-        if (room === 1 && actor.seated) {
-          actor.getWorldPosition(position)
-          near = seated.some(
-            (a) =>
-              a !== actor &&
-              a.seated &&
-              a.getWorldPosition(other).distanceToSquared(position) < 2.4 ** 2,
-          )
-        }
         rig.frame(
           room,
           t - rig.start + rig.offset,
           still,
           sipTime,
-          near,
+          closeSeats?.has(actor) ?? false,
           view,
           actor === visitor ? skin : (actor.heatLevel ?? 0),
           actor === pair?.from ? pair.time : actor === visitor ? eggTime : actor.data?.[12],

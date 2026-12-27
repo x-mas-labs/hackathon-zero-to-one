@@ -2,6 +2,7 @@ import * as T from '/sauna/three.js'
 import { group, box, plane, solid, glow, linenStack, shadow } from './art.js'
 import { lettering } from './finishes.js'
 import { batch } from './art.js'
+import { updateFootbath } from './scene-detail.js'
 import { sunset } from './sunset.js'
 
 // The sea, footbath and indoor stove share one continuous walking surface.
@@ -122,9 +123,8 @@ export function terrace(root, facade, zones, updates, obstacles, f) {
   obstacles.push([-6.8, -0.87, -6.88, -5.38], [0.87, 6.8, -6.88, -5.38], [-7, 7, -13.2, -9.76])
   updates.push((t, p, v, cam) => {
     const u = cam.userData
-    if (u.still) t = 0
-    water.uniforms.time.value = t
-    water.uniforms.seat = u.z < -9.8 ? u.x : 20
+    updateFootbath(water.uniforms, u, t)
+    t = water.uniforms.time.value
     steam.forEach((a, i) => {
       const f = (t * 0.32 + i * 0.618) % 1
       a.position.y = 0.53 + f * 0.72

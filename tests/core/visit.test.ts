@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { checkIn } from '../../public/sauna/visit.js'
-import { chatAtDesk, keepMemory, readFortune } from '../../public/sauna/intro.js'
+import { chatAtDesk, keepMemory, readFortune, visitorName } from '../../public/sauna/intro.js'
 import { keepCrush } from '../../public/sauna/crushMemory.js'
 import { conversation } from '../../public/sauna/talk.js'
 
@@ -13,6 +13,7 @@ function storage() {
     items,
     getItem: (key: string) => items.get(key) ?? null,
     setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key),
   }
 }
 let session: ReturnType<typeof storage>
@@ -148,10 +149,10 @@ it('offers matching after the reading and enters the hall directly without regis
   await pick('대청 바로 입장')
   await pending
   expect(document.querySelector('#reception')).toBeNull()
-  const [saved] = JSON.parse(local.items.get('xauna.readings.v1')!)
+  const [saved] = JSON.parse(session.items.get('xauna.readings.visit')!)
   expect(saved.notes.join('')).toContain('시주는 제외')
   expect(saved.notes.join('')).toContain('지장간 ·')
-  expect(JSON.parse(local.items.get('xauna.readings.v1')!)).toHaveLength(1)
+  expect(JSON.parse(session.items.get('xauna.readings.visit')!)).toHaveLength(1)
 })
 
 async function answerAll() {
@@ -586,4 +587,28 @@ it('shows optional region only with a birth time and uses the selected correctio
   await pick('오행만 보고 대청 입장')
   await pending
   expect([...local.items.values(), ...session.items.values()].join()).not.toMatch(/부산|busan/)
+})
+
+it('lets visitors skip before the scenery and font promise settle', async () => {
+  const pending = checkIn({}, undefined, new Promise(() => {}))
+  await heard('어서 와요')
+  document.querySelector<HTMLElement>('.talkSkip')!.click()
+  expect(await pending).toMatch(/^\d{3}$/)
+  expect(document.querySelector('#reception')).toBeNull()
+  expect(document.querySelector('#load')!.classList.contains('greeting')).toBe(false)
+})
+
+it('retains the chosen name in this tab when the device refuses writes', async () => {
+  local.setItem = () => { throw new DOMException('full', 'QuotaExceededError') }
+  const pending = checkIn({})
+  await next('어서 와요')
+  await next('처음 뵙는 분')
+  await fill({ name: '햇살' })
+  await pick('이렇게 불러 주세요')
+  await pick('네, 맞아요')
+  await vi.waitFor(() => expect(visitorName()).toBe('햇살'))
+  document.querySelector<HTMLElement>('.talkSkip')!.click()
+  await pending
+  expect(visitorName()).toBe('햇살')
+  expect(local.items.has('xauna.visitor.name')).toBe(false)
 })

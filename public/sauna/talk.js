@@ -234,5 +234,18 @@ export function conversation(root, { speaker = '양머리', skip } = {}) {
     cardBox.hidden = !html
   }
 
-  return { say, choose, ask, wait, card, leave: () => leave?.() }
+  // An account change must also remove the visitor's answers from the back button.
+  function discard() {
+    leave?.()
+    gone = true
+    finish = undefined
+    said.length = 0
+    page = -1
+    for (const child of box.querySelectorAll('.talkFull,.talkTyped,.talkReply,.talkPast,.talkCard'))
+      child.replaceChildren()
+    box.hidden = true
+    box.closest('dialog')?.close()
+  }
+
+  return { say, choose, ask, wait, card, discard, leave: () => leave?.() }
 }

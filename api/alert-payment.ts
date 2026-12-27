@@ -1,3 +1,4 @@
+import { put } from '@vercel/blob'
 import { xMatchingEnabled } from '../src/config/x-matching.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { clientIp, perMinute } from '../server/request-limits.js'
@@ -21,6 +22,21 @@ async function request(url: string, headers: Record<string, string>, params?: ob
   })
   if (!response.ok) throw new Error('Request failed')
   return response.json()
+}
+
+// One trace per stage. A pending order never stores a payment key,
+// access token, letter contents or account identifier in Blob.
+async function trace(orderId: string, stage: 'pending' | 'settled' | 'canceled') {
+  if (!process.env.VERCEL && !process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) return
+  try {
+    await put('sauna/' + (process.env.VERCEL_ENV || 'local') + '/alert-orders/' + orderId + '/' + stage + '.json',
+      JSON.stringify({ stage, at: Date.now() }),
+      { access: 'private', contentType: 'application/json', addRandomSuffix: false, allowOverwrite: true, ttlDays: 7 })
+  } catch {
+    // A completed transaction must not become a client-visible failure on logging errors.
+    if (stage === 'pending') throw Error('Order tracking unavailable')
+    console.warn('Alert order reconciliation needed', orderId, stage)
+  }
 }
 
 export async function processPayment(token: string, body: Record<string, unknown>) {
@@ -67,47 +83,54 @@ export async function processPayment(token: string, body: Record<string, unknown
     if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Order unavailable')
     return { orderId: id, clientKey, amount }
   }
+  const recovery = body.action === 'recover'
+  const validKey = (value: unknown): value is string =>
+    typeof value === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(value)
   if (
-    body.action !== 'confirm' ||
+    (!recovery && body.action !== 'confirm') ||
     body.amount !== amount ||
     typeof orderId !== 'string' ||
     !uuid.test(orderId) ||
-    typeof paymentKey !== 'string' ||
-    !/^[A-Za-z0-9_-]{1,200}$/.test(paymentKey) ||
+    (!recovery && !validKey(paymentKey)) ||
     (await request(rpc + 'confirmable', user, { expected_owner: owner, order_id: orderId })) !== true
-  ) {
-    throw new Error('Invalid payment')
-  }
+  ) throw new Error('Invalid payment')
 
   const auth = { Authorization: 'Basic ' + Buffer.from(secret + ':').toString('base64') }
-  const result = await request(
+  const lookup = () => request(payments + '/orders/' + orderId, auth)
+  if (!recovery) await trace(orderId, 'pending')
+  const result = recovery ? await lookup() : await request(
     payments + '/confirm',
     { ...auth, 'Idempotency-Key': orderId },
     { orderId, paymentKey, amount },
-  ).catch(() => request(payments + '/orders/' + orderId, auth))
+  ).catch(lookup)
   if (
-    !isResponse(result) ||
-    result.status !== 'DONE' ||
-    result.currency !== 'KRW' ||
-    result.orderId !== orderId ||
-    result.paymentKey !== paymentKey ||
-    result.totalAmount !== amount ||
-    result.balanceAmount !== amount
-  ) {
-    throw new Error('Approval not verified')
+    !isResponse(result) || result.currency !== 'KRW' || result.orderId !== orderId ||
+    !validKey(result.paymentKey) || (!recovery && result.paymentKey !== paymentKey) ||
+    result.totalAmount !== amount
+  ) throw new Error('Approval not verified')
+  if (recovery && ((result.status === 'CANCELED' && result.balanceAmount === 0) ||
+    result.status === 'ABORTED' || result.status === 'EXPIRED')) {
+    await trace(orderId, 'canceled')
+    return { paid: false, canceled: true }
   }
+  if (result.status !== 'DONE' || result.balanceAmount !== amount)
+    throw new Error('Approval not verified')
+  const verifiedKey = result.paymentKey
 
   // Only an explicit rejection means the letter can no longer be served.
   // A lost RPC response may already have committed. Retry the same order in that case.
   const settled = await request(
     rpc + 'settle',
     { apikey: admin, Authorization: 'Bearer ' + admin },
-    { order_id: orderId, payer: owner, paid_amount: amount, payment_key: paymentKey },
+    { order_id: orderId, payer: owner, paid_amount: amount, payment_key: verifiedKey },
   )
-  if (settled === true) return { paid: true }
+  if (settled === true) {
+    await trace(orderId, 'settled')
+    return { paid: true }
+  }
   if (settled === false) {
     const canceled = await request(
-      payments + '/' + paymentKey + '/cancel',
+      payments + '/' + verifiedKey + '/cancel',
       { ...auth, 'Idempotency-Key': 'cancel-' + orderId },
       { cancelReason: '매칭 알림을 등록할 수 없는 편지입니다.' },
     )
@@ -115,8 +138,9 @@ export async function processPayment(token: string, body: Record<string, unknown
       isResponse(canceled) &&
       canceled.status === 'CANCELED' &&
       canceled.orderId === orderId &&
-      canceled.paymentKey === paymentKey
+      canceled.paymentKey === verifiedKey
     ) {
+      await trace(orderId, 'canceled')
       return { paid: false, canceled: true }
     }
   }

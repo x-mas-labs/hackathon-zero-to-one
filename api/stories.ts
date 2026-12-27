@@ -80,16 +80,15 @@ function prune(board: Story[]) {
 }
 setInterval(() => prune(board), 60_000).unref()
 
-function view(board: Story[], owner: string) {
-  const visible = (entry: Entry) => !entry.hidden.has(owner)
-  const fields = ({ id, author, body, owner: key }: Entry) => ({
-    id,
-    author,
-    body,
-    mine: key === owner,
-  })
-  return board.filter(visible).map((story) => ({
-    ...fields(story),
+// Project each entry for the requesting reader only. Never put this result
+// in the in-flight Blob map, which is shared across readers.
+function fields(entry: Entry, owner: string) {
+  return { id: entry.id, author: entry.author, body: entry.body, mine: entry.owner === owner }
+}
+
+function metadata(story: Story, owner: string) {
+  return {
+    ...fields(story, owner),
     title: story.title,
     category: story.category,
     created: story.created,
@@ -97,8 +96,42 @@ function view(board: Story[], owner: string) {
     up: story.up.size,
     down: story.down.size,
     vote: story.up.has(owner) ? 'up' : story.down.has(owner) ? 'down' : null,
-    comments: story.comments.filter(visible).map(fields),
+  }
+}
+
+function fullStory(story: Story, owner: string) {
+  return {
+    ...metadata(story, owner),
+    comments: story.comments.filter(c => !c.hidden.has(owner)).map(c => fields(c, owner)),
+  }
+}
+
+function view(board: Story[], owner: string) {
+  return board.filter(s => !s.hidden.has(owner)).map(s => fullStory(s, owner))
+}
+
+// Limit just the preview. Iterating code points avoids splitting surrogate pairs
+// and avoids allocating an array for the entire body of every story.
+function preview(body: string) {
+  if (body.length <= 80) return body
+  let offset = 0, count = 0
+  for (const char of body) {
+    offset += char.length
+    if (++count === 80) break
+  }
+  return body.slice(0, offset)
+}
+
+function summary(board: Story[], owner: string, detail: string | null) {
+  const visible = board.filter(story => !story.hidden.has(owner))
+  const stories = visible.map(story => ({
+    ...metadata(story, owner),
+    body: preview(story.body),
+    commentCount: story.comments.reduce((n, c) => n + Number(!c.hidden.has(owner)), 0),
   }))
+  if (!detail) return { stories }
+  const current = visible.find(story => story.id === detail)
+  return { stories, detail: current ? fullStory(current, owner) : null }
 }
 
 class Problem extends Error {
@@ -255,21 +288,59 @@ function update(board: Story[], owner: string, payload: unknown, topics: Set<str
 
 const localRooms = new Map<string, Story[]>()
 
-async function roomStories(room: string, owner: string, payload?: unknown) {
+function localBoard(room: string, writing: boolean) {
+  const stored = localRooms.get(room) ?? []
+  // Reads only prune expired entries and project new response objects.
+  return writing ? structuredClone(stored) : stored
+}
+
+// Coalesce only overlapping reads. Do not retain a board between requests.
+// Authorization, hiding and exchange projections stay per caller.
+const loading = new Map<string, Promise<Story[]>>()
+async function readBoard(path: string): Promise<Story[]> {
+  const data = await get(path, { access: 'private', useCache: false })
+  if (!data) return []
+  if (data.statusCode !== 200) throw new Problem(503, '게시판을 불러오지 못했어요.')
+  const rows = parseStories(await new Response(data.stream).text())
+  prune(rows)
+  return rows
+}
+function parseStories(body: string): Story[] {
+  return JSON.parse(body, (key, value) =>
+    ['hidden', 'up', 'down'].includes(key) ? new Map(value) : value,
+  )
+}
+async function sharedRead(path: string) {
+  const current = loading.get(path)
+  if (current) return current
+  const reading = readBoard(path)
+  loading.set(path, reading)
+  try {
+    return await reading
+  } finally {
+    if (loading.get(path) === reading) loading.delete(path)
+  }
+}
+
+async function roomStories(room: string, owner: string, payload: unknown, query: URLSearchParams) {
+  const compact = room !== 'daily' && room !== exchange && query.get('view') === 'summary'
+  const detail = compact ? query.get('detail') : null
+  if (detail !== null && !uuid.test(detail)) throw new Problem(400, '게시글을 확인해 주세요.')
   const remote = !!(
     process.env.VERCEL ||
     process.env.BLOB_READ_WRITE_TOKEN ||
     process.env.BLOB_STORE_ID
   )
   const path = 'sauna/' + (process.env.VERCEL_ENV || 'local') + '/board-' + room + '.json'
-  const data = remote ? await get(path, { access: 'private', useCache: false }) : null
+  const writing = payload !== undefined
+  const data = remote && writing ? await get(path, { access: 'private', useCache: false }) : null
   if (data && data.statusCode !== 200) throw new Problem(503, '게시판을 불러오지 못했어요.')
-  const rows: Story[] = data
-    ? JSON.parse(await new Response(data.stream).text(), (key, value) =>
-        ['hidden', 'up', 'down'].includes(key) ? new Map(value) : value,
-      )
-    : structuredClone(localRooms.get(room) ?? [])
-  prune(rows)
+  const rows = !remote
+    ? localBoard(room, writing)
+    : !writing
+      ? await sharedRead(path)
+      : data ? parseStories(await new Response(data.stream).text()) : []
+  if (!remote || writing) prune(rows)
   if (payload !== undefined) {
     const evidence = update(
       rows,
@@ -290,26 +361,32 @@ async function roomStories(room: string, owner: string, payload?: unknown) {
           allowOverwrite: !!data,
           ifMatch: data?.blob.etag,
         })
+        loading.delete(path)
       } catch {
         throw new Problem(409, '저장하지 못했어요. 잠시 후 다시 시도해 주세요.')
       }
     } else localRooms.set(room, rows)
   }
+  if (compact) {
+    const created = (payload as { action?: string } | undefined)?.action === 'write'
+    return summary(rows, owner, created ? rows[0].id : detail)
+  }
   if (room === 'daily')
-    return view(rows, owner).map(({ id, body, mine, author }) => ({ id, body, mine, author }))
+    return { stories: rows.filter(row => !row.hidden.has(owner)).map(row => fields(row, owner)) }
   if (room === exchange) {
     // Filter on the server before serializing. Never return a pair to a third reader.
     const visible = rows.filter(
       (row) => !row.comments.length || row.owner === owner || row.comments[0].owner === owner,
     )
-    return view(visible, owner).map(({ id, body, mine, comments }) => ({
+    const stories = view(visible, owner).map(({ id, body, mine, comments }) => ({
       id,
       body,
       mine,
       comments: comments.map(({ id, body, mine }) => ({ id, body, mine })),
     }))
+    return { stories }
   }
-  return view(rows, owner)
+  return { stories: view(rows, owner) }
 }
 
 export async function stories(req: IncomingMessage, res: ServerResponse) {
@@ -347,7 +424,8 @@ export async function stories(req: IncomingMessage, res: ServerResponse) {
       payload = await read(req)
     } else if (req.method !== 'GET') throw new Problem(405, '지원하지 않는 요청이에요.')
     if (room !== undefined) {
-      res.end(JSON.stringify({ stories: await roomStories(room, owner, payload) }))
+      const query = new URL(req.url || '/', 'http://localhost').searchParams
+      res.end(JSON.stringify(await roomStories(room, owner, payload, query)))
       return
     }
     prune(board)

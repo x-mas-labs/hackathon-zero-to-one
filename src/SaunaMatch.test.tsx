@@ -90,3 +90,46 @@ it('keeps reunions and crushes on separate tabs', async () => {
   expect(screen.queryByText('추억을 잘 맡아 두고 있어요')).toBeNull()
   screen.getByText('보관함을 열지 못했어요')
 })
+
+it('clears drafts immediately and ignores a delayed send across an account switch', async () => {
+  const connected = { state: 'connected' as const, room: 'r', messages: [{ mine: false, code: 'text:이전 대화' }] }
+  pairing.readPaired.mockResolvedValueOnce(box(connected)).mockResolvedValue({ letters: {} })
+  let finish!: (value: typeof connected) => void
+  pairing.requestPaired.mockReturnValue(new Promise(resolve => { finish = resolve }))
+  await open()
+  fireEvent.change(screen.getByLabelText('메시지'), { target: { value: '임시 초안' } })
+  await click('보내기')
+  google.currentGoogleUser.mockResolvedValue('next')
+  await act(async () => google.onAccountChange.mock.calls[0][0]('next'))
+  expect(screen.queryByText('이전 대화')).toBeNull()
+  expect(screen.queryByDisplayValue('임시 초안')).toBeNull()
+  await screen.findByText('아직 맡긴 추억이 없어요')
+  await act(async () => finish(connected))
+  expect(screen.queryByText('이전 대화')).toBeNull()
+  expect(screen.queryByLabelText('메시지')).toBeNull()
+})
+
+it('does not resurrect a mailbox after a sign-out during the first read', async () => {
+  let finish!: (value: ReturnType<typeof box>) => void
+  pairing.readPaired.mockReturnValue(new Promise(resolve => { finish = resolve }))
+  await open()
+  await act(async () => google.onAccountChange.mock.calls[0][0](null))
+  await act(async () => finish(box({ state: 'candidate', room: 'r' })))
+  screen.getByRole('button', { name: 'Google로 로그인' })
+  expect(screen.queryByText('두 사람의 추억이 만났어요')).toBeNull()
+})
+
+it('shows an unresolved payment only while the matching owner is signed in', async () => {
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'xauna.pendingMail.me' ? 'order' : null })
+  try {
+    pairing.readPaired.mockResolvedValue({ letters: {} })
+    await open()
+    await click('같은 주문 다시 확인')
+    screen.getByText(/확인이 지연/)
+    await act(async () => google.onAccountChange.mock.calls[0][0](null))
+    expect(screen.queryByText('같은 주문 다시 확인')).toBeNull()
+    expect(screen.queryByText(/확인이 지연/)).toBeNull()
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

@@ -223,3 +223,33 @@ it('only passes derived facts for a current recommendation and denies the cached
   expect((await post(input)).status).toBe(403)
   expect(generate).toHaveBeenCalledTimes(1)
 })
+
+it('releases 11 waiters after one failed generation without polling to the HTTP deadline', async () => {
+  const input = { topic: 'pattern', facts }
+  const before = await db.admin<{ used: number }>(
+    "select used from xauna_private.action_limits where owner_id=$1 and action='insight-request'", [b.id],
+  )
+  const used = before[0]?.used ?? 0
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  generate.mockImplementationOnce(async () => {
+    await gate
+    throw new Error('provider unavailable')
+  })
+  const requests = Array.from({ length: 12 }, () => post(input, bearer(b.id)))
+  try {
+    await vi.waitFor(async () => {
+      const rows = await db.admin<{ used: number }>(
+        "select used from xauna_private.action_limits where owner_id=$1 and action='insight-request'", [b.id],
+      )
+      expect(rows[0]?.used).toBe(used + 12)
+    }, { timeout: 5000 })
+  } finally {
+    release()
+  }
+  const responses = await Promise.all(requests)
+  expect(responses.every((r) => r.status === 503)).toBe(true)
+  expect(generate).toHaveBeenCalledTimes(1)
+  expect((await post(input, bearer(b.id))).status).toBe(200)
+  expect(generate).toHaveBeenCalledTimes(2)
+}, 10000)

@@ -1,3 +1,6 @@
+import { clearVisitReadings } from './reading-storage.js'
+import { openStoryBoard, requestStories } from './stories.js'
+import { sessionStore } from './safe-storage.js'
 import { resetVisitChart, wristService } from './fortune.js'
 import { rooms } from './catalog.js'
 import { welcome, visitorName } from './intro.js'
@@ -16,30 +19,55 @@ function ticket(label, content) {
 }
 
 // A number identifies the visit visually. It is never a credential or a lookup key.
-export async function checkIn(renderer) {
-  const current = sessionStorage.getItem(keyName)
+export async function checkIn(renderer, onInteractive, fontsReady) {
+  const current = sessionStore.getItem(keyName)
   if (/^[0-9]{3}$/.test(current)) return current
+  clearVisitReadings()
   resetVisitChart()
-  const { counter } = await import('./counter.js')
+  const painted = new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  const scenery = Promise.all([import('./counter.js'), fontsReady, painted])
   const number = String(1 + (crypto.getRandomValues(new Uint32Array(1))[0] % 999)).padStart(3, '0')
-  const stage = counter(renderer, number)
+  let stage, issued = false, taken = false
   const desk = document.createElement('main')
   desk.id = 'reception'
   const hud = document.querySelector('#hud')
   hud.hidden = true
   document.body.append(desk)
-  document.getElementById('load').hidden = true
+  const load = document.getElementById('load')
+  load.classList.add('greeting')
   const room = rooms.find(([, hz]) => '#' + hz === location.hash)
-  await welcome(desk, {
+  const greeted = welcome(desk, {
     number,
     place: room && room[0] + ' 싸우나',
-    issue: stage.issue,
-    take: stage.take,
+    issue() {
+      issued = true
+      stage?.issue()
+    },
+    take() {
+      taken = true
+      stage?.take()
+    },
   })
-  sessionStorage.setItem(keyName, number)
-  stage.close()
-  desk.remove()
-  hud.hidden = false
+  try {
+    // Paint the interactive dialogue over the loading artwork first. If the
+    // visitor immediately skips, never create a late counter behind the lobby.
+    onInteractive?.()
+    const closed = await Promise.race([greeted.then(() => true), scenery.then(() => false)])
+    if (!closed) {
+      const [{ counter }] = await scenery
+      stage = counter(renderer, number)
+      load.hidden = true
+      if (issued) stage.issue()
+      if (taken) stage.take()
+      await greeted
+    }
+    sessionStore.setItem(keyName, number)
+  } finally {
+    stage?.close()
+    load.classList.remove('greeting')
+    desk.remove()
+    hud.hidden = false
+  }
   return number
 }
 
@@ -54,29 +82,17 @@ function noteEditor(container, number, done, submitLabel) {
     <button type="button" class="keyLink">저장하지 않고 돌아가기</button></form>`,
   )
   const field = container.querySelector('textarea')
-  field.value = sessionStorage.getItem(noteName) || ''
+  field.value = sessionStore.getItem(noteName) || ''
   container.querySelector('form').onsubmit = (e) => {
     e.preventDefault()
-    if (field.value.trim()) sessionStorage.setItem(noteName, field.value.trim())
-    else sessionStorage.removeItem(noteName)
+    if (field.value.trim()) sessionStore.setItem(noteName, field.value.trim())
+    else sessionStore.removeItem(noteName)
     done()
   }
   container.querySelector('.keyLink').onclick = done
   field.focus({ preventScroll: true })
 }
 
-async function daily(payload) {
-  const key = localStorage.getItem('xauna.boardKey') || crypto.randomUUID()
-  localStorage.setItem('xauna.boardKey', key)
-  const response = await fetch('/api/stories', {
-    method: payload ? 'POST' : 'GET',
-    headers: { 'x-story-key': key, 'x-sauna-room': 'daily', 'Content-Type': 'application/json' },
-    body: payload && JSON.stringify(payload),
-  })
-  const data = await response.json()
-  if (!response.ok) throw Error(data.error || '잠시 후 다시 시도해 주세요.')
-  return data.stories
-}
 function dailyList(target, back) {
   target.innerHTML = ticket(
     '하루 한 줄',
@@ -89,7 +105,8 @@ function dailyList(target, back) {
     status.textContent = '불러오는 중이에요.'
     list.inert = true
     try {
-      const rows = await daily(payload)
+      const rows = await requestStories('daily', payload)
+      if (!list.isConnected) return
       list.replaceChildren()
       status.textContent =
         payload?.action === 'report'
@@ -147,7 +164,7 @@ export function visitPanel(panel, number, show, returning = false) {
     if (!checkout)
       target.querySelector('#exchangeEntry').onclick = () => {
         show('한 줄 고민', '<div id="boardRoot">한 줄 고민을 불러오는 중…</div>')
-        window.dispatchEvent(new CustomEvent('xauna-board', { detail: { exchange: true } }))
+        openStoryBoard({ exchange: true })
       }
     target.querySelector('.keyAction').onclick = async () => {
       if (checkout) {
@@ -157,12 +174,14 @@ export function visitPanel(panel, number, show, returning = false) {
           target.inert = true
           status.textContent = '한 줄을 남기고 있어요.'
           try {
-            await daily({
+            await requestStories('daily', {
               action: 'write',
               category: '하루 한 줄',
               body: input.value.trim(),
               keyNumber: number,
             })
+            // A closed or replaced panel no longer owns this visit.
+            if (!panel.open || !input.isConnected) return
           } catch (error) {
             target.inert = false
             status.textContent =
@@ -170,8 +189,9 @@ export function visitPanel(panel, number, show, returning = false) {
             return
           }
         }
-        sessionStorage.removeItem(noteName)
-        sessionStorage.removeItem(keyName)
+        sessionStore.removeItem(noteName)
+        clearVisitReadings()
+        sessionStore.removeItem(keyName)
         // Reload even on a room hash; changing only the fragment would keep the visit alive.
         history.replaceState(null, '', '/')
         location.reload()

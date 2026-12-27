@@ -211,6 +211,7 @@
 | future.future.7 | 소개와 대화 기록을 모두 지울까요? |
 | future.future.8 | 처음 등록한 출생연도를 확인해 주세요. |
 | future.future.9 | 소개를 처리하지 못했어요. 로그인과 연결 상태를 확인하고 다시 시도해 주세요. |
+| future.future.10 | 이미 등록한 소개가 있어요. 기존 소개를 유지할까요? 수정하면 닉네임과 답변, 추천 조건이 모두 바뀌어요. |
 
 ### [future.edit](../public/sauna/future.js)
 

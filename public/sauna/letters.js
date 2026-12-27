@@ -1,3 +1,5 @@
+import { postcardRequests } from './postcard-requests.js'
+import { localStore as localStorage } from './safe-storage.js'
 const topics = ['재회', '짝사랑', '연락', '마음 정리', '그 밖의 이야기']
 const moods = [
   '다시 만났어요',
@@ -16,37 +18,49 @@ const stamps = [
 ]
 const stampLabels = ['벚꽃', '편지', '네잎클로버', '달', '귤', '양머리']
 const draftKey = 'xauna.draft'
+function saved(name) {
+  try {
+    return JSON.parse(localStorage.getItem(name) || 'null')
+  } catch {
+    return null
+  }
+}
 export function createLetters({ show, panel, send, solo, celebrate }) {
   const $ = (q) => panel.querySelector(q)
-  const key =
-    localStorage.getItem('xauna.owner') ||
-    Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
-      n.toString(16).padStart(2, '0'),
-    ).join('')
-  localStorage.setItem('xauna.owner', key)
-  const hidden = new Set(JSON.parse(localStorage.getItem('xauna.hidden') || '[]'))
-  let seq = 0,
-    filter = 'all'
-  const pending = new Map()
-  function request(op, data = {}) {
-    return new Promise((resolve) => {
-      const request = ++seq
-      const fail = () => resolve({ error: '연결을 확인한 후 다시 시도해 주세요.' })
-      if (!send({ type: 'postcard', request, key, op, ...data })) return fail()
-      const timeout = setTimeout(() => {
-        pending.delete(request)
-        fail()
-      }, 6000)
-      pending.set(request, (p) => {
-        clearTimeout(timeout)
-        pending.delete(request)
-        resolve(p)
-      })
-    })
+  const stored = localStorage.getItem('xauna.owner')
+  const key = /^[0-9a-f]{32}$/.test(stored)
+    ? stored
+    : Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+        n.toString(16).padStart(2, '0'),
+      ).join('')
+  if (stored !== key) localStorage.setItem('xauna.owner', key)
+  const storedIDs = saved('xauna.hidden')
+  const hidden = new Set(Array.isArray(storedIDs) ? storedIDs : [])
+  const transport = postcardRequests(send, key)
+  const { request } = transport
+  let filter = 'all'
+  let refreshTimer
+  function cancelRefresh() {
+    clearTimeout(refreshTimer)
+    refreshTimer = undefined
+  }
+  function disconnect() {
+    cancelRefresh()
+    transport.disconnect()
   }
   function receive(p) {
-    if (p.type === 'postcard') pending.get(p.request)?.(p)
-    if (p.type === 'refreshCards' && panel.open && $('#inbox')) load()
+    if (p.type === 'postcard') return transport.receive(p)
+    if (p.type !== 'refreshCards' || refreshTimer || !panel.open) return
+    const list = $('#inbox')
+    if (!list) return
+    refreshTimer = setTimeout(() => {
+      refreshTimer = undefined
+      if (!panel.open || list !== $('#inbox')) return
+      // Do not replace earlier pages or interrupt an in-flight read.
+      if (list.dataset.older || list.getAttribute('aria-busy') === 'true' || panel.scrollTop > 0) {
+        $('#refreshInbox').hidden = false
+      } else load()
+    }, 300)
   }
   function options(values) {
     return values.map((t, i) => '<option value="' + i + '">' + t + '</option>').join('')
@@ -67,7 +81,7 @@ export function createLetters({ show, panel, send, solo, celebrate }) {
       '익명 엽서',
       '<div class="mailbar"><select aria-label="주제"><option value="all">전체 엽서</option><option value="mine">내 엽서</option>' +
         options(topics) +
-        '</select><button id="compose">엽서 쓰기</button></div><div id="inbox"></div>',
+        '</select><button id="compose">엽서 쓰기</button></div><button id="refreshInbox" hidden>새 소식이 있어요 · 목록 갱신</button><div id="inbox"></div>',
     )
     $('select').value = filter
     $('select').onchange = (e) => {
@@ -75,22 +89,36 @@ export function createLetters({ show, panel, send, solo, celebrate }) {
       load()
     }
     $('#compose').onclick = write
+    $('#refreshInbox').onclick = () => load()
     load()
   }
   let generation = 0
   async function load(before) {
     const list = $('#inbox'),
       current = ++generation
-    if (!before) list.textContent = ''
+    cancelRefresh()
+    if (before == null) {
+      list.replaceChildren()
+      delete list.dataset.older
+      $('#refreshInbox').hidden = true
+    } else list.dataset.older = 'true'
+    list.setAttribute('aria-busy', 'true')
     const more = document.createElement('button')
     more.textContent = '불러오는 중…'
     more.disabled = true
     list.append(more)
     const { rows, error } = await request('list', { before, filter })
-    if (!list.isConnected || current !== generation) return
+    if (!panel.open || list !== $('#inbox') || current !== generation) return
+    list.setAttribute('aria-busy', 'false')
     more.remove()
     if (error) {
-      list.textContent = error
+      more.textContent = error + ' · 다시 불러오기'
+      more.disabled = false
+      more.onclick = () => {
+        more.remove()
+        load(before)
+      }
+      list.append(more)
       return
     }
     for (const c of rows) {
@@ -144,7 +172,7 @@ export function createLetters({ show, panel, send, solo, celebrate }) {
       }
       b.disabled = true
       const r = await request(c.mine ? 'delete' : 'report', { id: c.id })
-      if (!b.isConnected) return
+      if (!panel.open || !b.isConnected) return
       if (r.error) {
         b.disabled = false
         $('[role=status]').textContent = r.error
@@ -155,14 +183,18 @@ export function createLetters({ show, panel, send, solo, celebrate }) {
     }
   }
   function draft() {
-    return (
-      JSON.parse(localStorage.getItem(draftKey) || 'null') || {
-        topic: 0,
-        mood: 0,
-        sticker: 0,
-        message: '',
-      }
+    const d = saved(draftKey)
+    if (
+      typeof d?.message === 'string' &&
+      Number.isInteger(d.topic) &&
+      topics[d.topic] &&
+      Number.isInteger(d.mood) &&
+      moods[d.mood] &&
+      Number.isInteger(d.sticker) &&
+      stamps[d.sticker]
     )
+      return d
+    return { topic: 0, mood: 0, sticker: 0, message: '' }
   }
   function write() {
     const d = draft()
@@ -183,26 +215,37 @@ export function createLetters({ show, panel, send, solo, celebrate }) {
     topic.value = d.topic
     mood.value = d.mood
     text.value = d.message
-    function update() {
-      d.message = text.value
-      d.topic = +topic.value
-      d.mood = +mood.value
-      $('.paper small').textContent = d.message.length + ' / 280'
-      $('#preview').disabled = !d.message.trim()
-      panel.querySelectorAll('.stamps button').forEach((b, i) => {
-        b.setAttribute('aria-pressed', i === d.sticker)
-        b.onclick = () => {
-          d.sticker = i
-          save()
-        }
-      })
+    const stampButtons = panel.querySelectorAll('.stamps button')
+    const count = $('.paper small')
+    const previewButton = $('#preview')
+    function updateText() {
+      count.textContent = d.message.length + ' / 280'
+      previewButton.disabled = !d.message.trim()
     }
     function save() {
-      update()
       localStorage.setItem(draftKey, JSON.stringify(d))
     }
-    text.oninput = topic.onchange = mood.onchange = save
-    update()
+    stampButtons.forEach((button, i) => {
+      button.setAttribute('aria-pressed', i === d.sticker)
+      button.onclick = () => {
+        if (d.sticker === i) return
+        stampButtons[d.sticker].setAttribute('aria-pressed', 'false')
+        d.sticker = i
+        button.setAttribute('aria-pressed', 'true')
+        save()
+      }
+    })
+    text.oninput = () => {
+      d.message = text.value
+      updateText()
+      save()
+    }
+    topic.onchange = mood.onchange = () => {
+      d.topic = +topic.value
+      d.mood = +mood.value
+      save()
+    }
+    updateText()
     $('#preview').onclick = () => preview(d)
     $('#discard').onclick = () => {
       localStorage.removeItem(draftKey)
@@ -225,6 +268,7 @@ export function createLetters({ show, panel, send, solo, celebrate }) {
     $('#publish').onclick = async (e) => {
       const b = e.currentTarget
       b.disabled = true
+      $('[role=status]').textContent = '엽서를 보내고 있어요. 잠시만 기다려 주세요.'
       const result = await request('publish', {
         topic: d.topic,
         mood: d.mood,
@@ -233,7 +277,7 @@ export function createLetters({ show, panel, send, solo, celebrate }) {
       })
       if (result.changed && localStorage.getItem(draftKey) === JSON.stringify(d))
         localStorage.removeItem(draftKey)
-      if (!b.isConnected) return
+      if (!panel.open || !b.isConnected) return
       if (result.error) {
         b.disabled = false
         $('[role=status]').textContent = result.error
@@ -252,5 +296,6 @@ export function createLetters({ show, panel, send, solo, celebrate }) {
       else write()
     },
     receive,
+    disconnect,
   }
 }

@@ -23,6 +23,13 @@ it('passes the read-only deployment check, and the check notices a loosened perm
     return (await tx.query<Row>(check)).rows
   })
   const rows = await run()
+  // The compact response reuses both public signatures. Neither helper is an API.
+  expect(await t.admin(`select proname from pg_proc
+    where pronamespace='xauna_private'::regnamespace
+    and proname in ('future_pool','future_recommendations') order by proname`))
+    .toEqual([{ proname: 'future_pool' }, { proname: 'future_recommendations' }])
+  expect(await t.admin("select to_regclass('xauna_private.future_lines_pair') is not null as indexed"))
+    .toEqual([{ indexed: true }])
   expect(rows).toHaveLength(9)
   expect(rows.filter(row => !row.ok)).toEqual([])
   expect(rows.at(-1)!.detail).toBe('등록 열림 · 알림 열림 · 가격 990원')

@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { elements, resetVisitChart, wristService } from '../../public/sauna/fortune.js'
-import { conversation } from '../../public/sauna/talk.js'
+import { conversation, Left } from '../../public/sauna/talk.js'
 import { future } from '../../public/sauna/future.js'
 import * as match from '../../src/SaunaMatch'
 
@@ -48,6 +48,7 @@ async function finishFallback() {
 }
 
 beforeEach(() => {
+  sessionStorage.clear()
   resetVisitChart()
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -84,13 +85,13 @@ it('keeps the reading on canceled login without generating or changing usage', a
   google.currentGoogleUser.mockResolvedValue(null)
   google.requireGoogle.mockRejectedValue(Error('cancel'))
   const { done } = await openReading()
-  const before = localStorage.getItem('xauna.readings.v1')
+  const before = sessionStorage.getItem('xauna.readings.visit')
   await click('나의 연애 스타일')
   await click('Google로 로그인')
   await finishFallback()
   await done
   expect(request).not.toHaveBeenCalled()
-  expect(localStorage.getItem('xauna.readings.v1')).toBe(before)
+  expect(sessionStorage.getItem('xauna.readings.visit')).toBe(before)
 })
 
 it('sends only derived facts on a double tap and hides the private text on account change', async () => {
@@ -155,11 +156,11 @@ it.each([429, 503, 200, 'network'])('returns to the free rule reading on %s', as
   if (typeof failure === 'number') request.mockResolvedValue(Response.json({ text: '' }, { status: failure }))
   else request.mockRejectedValue(Error('offline'))
   const { done } = await openReading()
-  const before = localStorage.getItem('xauna.readings.v1')
+  const before = sessionStorage.getItem('xauna.readings.visit')
   await click('반복하기 쉬운 연애 패턴')
   await finishFallback()
   await done
-  expect(localStorage.getItem('xauna.readings.v1')).toBe(before)
+  expect(sessionStorage.getItem('xauna.readings.visit')).toBe(before)
 })
 
 it('reopens from the wristband with unknown time and no second gender question', async () => {
@@ -202,13 +203,7 @@ it('replays a saved personal reading from the wristband without requesting the b
   await done
 })
 
-it('keeps registration available after a reading without asking for gender twice', async () => {
-  futureRequest.mockResolvedValue(null)
-  const { done } = await openReading()
-  await click('나의 연애 스타일')
-  await click('다음')
-  await click('돌아가기')
-  await click('내 오행과 어울리는 인연 찾기')
+async function fillRegistration() {
   fireEvent.input(await screen.findByLabelText(/나를 한 단어/), { target: { value: '다정함' } })
   for (const pass of [1, 2]) {
     await screen.findByLabelText(/가까워지는 속도/)
@@ -219,11 +214,22 @@ it('keeps registration available after a reading without asking for gender twice
   expect(screen.queryByLabelText(/나의 성별/)).toBeNull()
   await click('등록 전에 확인하기')
   ;(await screen.findByLabelText(/만 19세 이상이며/)).click()
-  await click('로그인하고 등록')
+}
+
+it('keeps registration available after a reading without asking for gender twice', async () => {
+  futureRequest.mockResolvedValue(null)
+  const { done } = await openReading()
+  await click('나의 연애 스타일')
+  await click('다음')
+  await click('돌아가기')
+  await click('내 오행과 어울리는 인연 찾기')
+  await fillRegistration()
+  await click('등록하기')
+  expect(google.requireGoogle).not.toHaveBeenCalled()
   await click('다음')
   await done
   expect(futureRequest).toHaveBeenCalledWith('owner', 'save', expect.objectContaining({
-    profile: expect.objectContaining({ gender: '여성', word: '다정함' }),
+    createOnly: true, profile: expect.objectContaining({ gender: '여성', word: '다정함' }),
   }))
 })
 
@@ -232,6 +238,79 @@ const peer = {
   hobbies: [1, 7], relation: '상생', element: null, lines: [],
 }
 const state = { profile: { hobbies: [1, 7], same: true }, people: [peer] }
+
+const adultChart = () => ({
+  birth: { year: 1980, month: 10, date: 16 }, gender: '여성',
+  me: { title: '촛불', stem: 3 }, counts: [0, 2, 2, 1, 1],
+})
+const paused = { profile: { ...state.profile, name: '기존 이름' }, paused: true }
+
+it('registers a new guest with one login after consent and one create-only save', async () => {
+  google.currentGoogleUser.mockResolvedValue(null)
+  google.requireGoogle.mockResolvedValue('owner')
+  futureRequest.mockResolvedValueOnce(null).mockResolvedValueOnce(state)
+  const done = future(visit(), '손님', adultChart)
+  await click('처음 등록하기')
+  await fillRegistration()
+  expect(google.requireGoogle).not.toHaveBeenCalled()
+  await click('로그인하고 등록')
+  await click('다음')
+  await done
+  expect(google.requireGoogle).toHaveBeenCalledTimes(1)
+  expect(futureRequest.mock.calls).toEqual([
+    ['owner', 'load', { compact: true }],
+    ['owner', 'save', expect.objectContaining({ createOnly: true, consent: true })],
+  ])
+})
+
+it.each([false, true])('requires explicit replacement after a guest consents and logs in, replace %s', async replace => {
+  google.currentGoogleUser.mockResolvedValue(null)
+  google.requireGoogle.mockResolvedValue('owner')
+  futureRequest.mockResolvedValue(paused)
+  const done = future(visit(), '손님', adultChart)
+  await click('처음 등록하기')
+  await fillRegistration()
+  expect(google.requireGoogle).not.toHaveBeenCalled()
+  expect(futureRequest).not.toHaveBeenCalled()
+  await click('로그인하고 등록')
+  await screen.findByRole('button', { name: '기존 소개 유지' })
+  expect(futureRequest.mock.calls).toEqual([['owner', 'load', { compact: true }]])
+  await click(replace ? '방금 입력한 답변으로 수정' : '기존 소개 유지')
+  await screen.findByRole('button', { name: '소개 재개' })
+  await click('대청으로')
+  await done
+  expect(google.requireGoogle).toHaveBeenCalledTimes(1)
+  expect(futureRequest).toHaveBeenCalledTimes(replace ? 2 : 1)
+  if (replace) expect(futureRequest).toHaveBeenLastCalledWith('owner', 'save', {
+    compact: true, birth: '1980-10-16', consent: true,
+    profile: expect.objectContaining({ name: '손님', word: '다정함' }),
+  })
+})
+
+it('reuses a sign-in completed during the optional reading before starting a new form', async () => {
+  google.currentGoogleUser.mockResolvedValueOnce(null).mockResolvedValue('owner')
+  futureRequest.mockResolvedValue(paused)
+  const done = future(visit(), '손님', adultChart, async () => true)
+  await click('처음 등록하기')
+  await screen.findByRole('button', { name: '소개 재개' })
+  await click('대청으로')
+  await done
+  expect(google.requireGoogle).not.toHaveBeenCalled()
+  expect(futureRequest.mock.calls).toEqual([['owner', 'load', { compact: true }]])
+})
+
+it('reloads the winning profile after registration in another tab', async () => {
+  futureRequest.mockResolvedValueOnce(null).mockResolvedValueOnce({ exists: true }).mockResolvedValueOnce(paused)
+  const done = future(visit(), '손님', adultChart)
+  await fillRegistration()
+  await click('등록하기')
+  await click('기존 소개 유지')
+  await screen.findByRole('button', { name: '소개 재개' })
+  await click('대청으로')
+  await done
+  expect(futureRequest.mock.calls.map(([, cmd]) => cmd)).toEqual(['load', 'save', 'load'])
+  expect(futureRequest.mock.calls[1][2].createOnly).toBe(true)
+})
 
 it('drops an inaccessible recommendation and refreshes the list', async () => {
   futureRequest.mockResolvedValueOnce(state).mockResolvedValueOnce({ ...state, people: [] })
@@ -258,4 +337,26 @@ it('requests a reason by candidate token only and keeps mutual chat accessible',
   await click('목록으로')
   await click('대청으로')
   await done
+})
+
+it('loads later conversations separately and erases the current chat and history after an account change', async () => {
+  const { profile } = state
+  const compact = { ...peer, paired: true, lines: undefined }
+  futureRequest.mockResolvedValueOnce({ profile, people: [], next: 'cursor' })
+    .mockResolvedValueOnce({ profile, people: [compact] })
+    .mockResolvedValueOnce({ total: 99, lines: [{ mine: false, body: '비공개 메시지' }] })
+  const done = future(visit(), '손님', vi.fn())
+  await click('다음 대화 보기')
+  await click(/이름 · 대화 가능/)
+  await click(/대화 열기/)
+  await screen.findByLabelText('메시지')
+  expect(futureRequest).toHaveBeenLastCalledWith('owner', 'chat', { compact: true, token: 'candidate' })
+  expect(document.body).toHaveTextContent('비공개 메시지')
+  expect(document.body).toHaveTextContent('99/100')
+  await click(/이전 대화/)
+  changeAccount()
+  await expect(done).rejects.toBeInstanceOf(Left)
+  expect(document.body).not.toHaveTextContent('비공개 메시지')
+  expect(document.body).not.toHaveTextContent('이름')
+  expect(screen.queryByLabelText('메시지')).toBeNull()
 })

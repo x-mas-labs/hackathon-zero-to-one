@@ -12,6 +12,17 @@ export const client = config.mode === 'live' ? createClient<Database>(config.url
 }) : null
 const auth = client?.auth
 
+// Clear this tab's temporary reading history when a signed-in visitor leaves.
+// The first sign-in can still explicitly save the current guest visit.
+let previousUser: string | undefined
+auth?.onAuthStateChange((event, session) => {
+  const next = session?.user.id
+  if (event === 'SIGNED_OUT' || (previousUser && previousUser !== next)) {
+    window.dispatchEvent(new Event('xauna-user-left'))
+  }
+  previousUser = next
+})
+
 const replyKey = 'merry-post-google'
 const failed = t('Google 로그인을 완료하지 못했어요. 다시 시도해 주세요.', 'Google sign-in failed. Please try again.', 'Google ログインに失敗しました。もう一度お試しください。')
 let signedIn = false

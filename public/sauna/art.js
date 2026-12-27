@@ -1,3 +1,4 @@
+import { distantHead } from './scene-detail.js'
 import { accessorize } from './accessories.js'
 import { tailor, outfits, towels } from './costumes.js'
 import * as T from '/sauna/three.js'
@@ -343,8 +344,8 @@ export function linenStack(g, x, y, z, n) {
   }
 }
 // Soft painted cheeks, chin and a narrow shadow beneath the towel.
-function complexion() {
-  const g = new T.SphereGeometry(1, 96, 64)
+function complexion(distant = false) {
+  const g = new T.SphereGeometry(1, distant ? 32 : 96, distant ? 24 : 64)
   const p = g.attributes.position,
     colors = []
   for (let i = 0; i < p.count; i++) {
@@ -368,7 +369,7 @@ const shine = solid(0xfff4dd)
 // Sculpted hair: rounded bob and short layered waves, with grooves following the strands.
 // Both styles share the same animated head, facial features and towel anchors.
 const walnutHair = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.91, side: T.DoubleSide })
-function hairSculpt(short) {
+function hairSculpt(short, distant = false) {
   const positions = [], indices = [], colors = []
   const shade = (v) => {
     const color = new T.Color(0x69412c).lerp(new T.Color(0x9c6849), T.MathUtils.clamp(v, 0, 1))
@@ -389,7 +390,7 @@ function hairSculpt(short) {
     }
   }
   // A continuous cap with a raised hairline at the face and a rounded nape.
-  grid(128, 32, (u, v) => {
+  grid(distant ? 64 : 128, distant ? 16 : 32, (u, v) => {
     const a = (u * 2 - 1) * Math.PI, front = Math.max(0, Math.cos(a))
     const edge = (short ? -0.235 : -0.335) + 0.42 * front ** 3
       + (short ? 0.021 * Math.cos(a * 9) : 0.006 * Math.cos(a * 8))
@@ -411,7 +412,7 @@ function hairSculpt(short) {
     : [[-0.99,-1.33,-0.095,0.43],[-0.57,-0.98,-0.005,0.46],[-0.10,-0.30,0.035,0.32],
        [0.25,0.06,0.035,0.28],[0.67,0.99,-0.005,0.47],[1.05,1.43,-0.10,0.41]]
   for (const [start, tip, low, width] of locks) {
-    grid(26, 30, (u, v) => {
+    grid(distant ? 12 : 26, distant ? 14 : 30, (u, v) => {
       const t = v, side = 2*u - 1
       const a = start + (tip-start) * t + side * width * Math.sin(Math.PI*(0.08+0.92*t)) ** 0.54
       const y = 0.272 + (low-0.272)*t + 0.025*side*side*Math.sin(Math.PI*t)
@@ -559,6 +560,19 @@ export function avatar(g, shirt = 0, towel = 0, look = shirt % 2) {
     styles.forEach((part, i) => { part.visible = i === a.look })
   }
   a.setLook(look)
+  // Only remote visitors opt in. Keep the same mesh, materials and animation
+  // state, switching just the three shared geometry references at a threshold.
+  let distant = false
+  a.updateDetail = (view, pixelScale) => {
+    const next = distantHead(a.position, view, pixelScale, distant)
+    if (next === distant) return
+    distant = next
+    face.geometry = prim(distant ? 'complexion-far' : 'complexion', () => complexion(distant))
+    styles.forEach((part, i) => {
+      const short = i === 1
+      part.geometry = prim('hair-sculpt-' + short + (distant ? '-far' : ''), () => hairSculpt(short, distant))
+    })
+  }
   let sweat
   a.sweat = (t, heat, still) => {
     if (!sweat && heat <= 0) return

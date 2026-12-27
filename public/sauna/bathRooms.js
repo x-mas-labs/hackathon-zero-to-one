@@ -8,15 +8,21 @@ const topics = [
 ]
 
 // The server grants a seat before we change scenes. No chat text is sent to the directory.
-export function bathRooms({ show, panel, send, enter, icon, resume }) {
+export function bathRooms({ show, panel, send, enter, icon, resume, reconnect }) {
   let pending = false
+  let timeout
+  function waitForReply() {
+    clearTimeout(timeout)
+    timeout = setTimeout(() => {
+      receive({ error: '응답이 늦어 연결을 다시 시작할게요.' })
+      reconnect()
+    }, 10000)
+  }
   const find = (selector) => panel.querySelector(selector)
   function busy(value) {
     find('.bathRooms fieldset').disabled = pending
     find('.bathRooms').setAttribute('aria-busy', value)
-    panel
-      .querySelectorAll('.bathRooms button:not([data-full])')
-      .forEach((b) => (b.disabled = value))
+    panel.querySelectorAll('.bathRooms button:not([data-full])').forEach((b) => (b.disabled = value))
   }
   function request(op, values = {}) {
     if (pending || find('.bathHead button').disabled) return
@@ -25,6 +31,7 @@ export function bathRooms({ show, panel, send, enter, icon, resume }) {
       notice.textContent = '서버에 연결한 뒤 새로고침해 주세요.'
       return
     }
+    waitForReply()
     pending = op !== 'list'
     busy(true)
     if (!pending) {
@@ -88,6 +95,8 @@ export function bathRooms({ show, panel, send, enter, icon, resume }) {
     panel.addEventListener(
       'close',
       () => {
+        if (pending) reconnect()
+        clearTimeout(timeout)
         pending = false
       },
       { once: true },
@@ -102,7 +111,14 @@ export function bathRooms({ show, panel, send, enter, icon, resume }) {
     <div id="roster"></div><div id="memberStatus" role="status"></div>
     <footer>방장이 나가면 가장 먼저 들어온 분이 방장이 돼요.</footer></section>`,
     )
-    panel.addEventListener('close', resume, { once: true })
+    panel.addEventListener(
+      'close',
+      () => {
+        clearTimeout(timeout)
+        resume()
+      },
+      { once: true },
+    )
     find('.bathHead button').onclick = () => manage('members')
     manage('members')
   }
@@ -112,13 +128,19 @@ export function bathRooms({ show, panel, send, enter, icon, resume }) {
       status.textContent = '연결을 확인해 주세요.'
       return
     }
+    waitForReply()
     panel.querySelectorAll('.bathRooms button').forEach((b) => (b.disabled = true))
     status.textContent = op === 'kick' ? '내보내는 중이에요.' : '참여자를 확인하고 있어요.'
   }
   function renderMembers(packet) {
     panel.querySelectorAll('.bathRooms button').forEach((b) => (b.disabled = false))
     find('#memberStatus').textContent =
-      packet.error || (packet.removed ? '참여자를 내보냈어요.' : '')
+      packet.error ||
+      (packet.removing
+        ? '퇴장 확인 중이에요. 완료될 때까지 대화를 잠시 멈춰 주세요.'
+        : packet.removed
+          ? '참여자를 내보냈어요.'
+          : '')
     if (!packet.roster) return
     const list = find('#roster')
     list.replaceChildren()
@@ -143,6 +165,11 @@ export function bathRooms({ show, panel, send, enter, icon, resume }) {
     }
   }
   function receive(packet) {
+    if (packet.removalComplete) {
+      if (panel.open && find('#memberStatus')) find('#memberStatus').textContent = '참여자를 내보냈어요.'
+      return
+    }
+    clearTimeout(timeout)
     if (panel.open && find('#roster') && !packet.joined) return renderMembers(packet)
     if (packet.roster) return
     const notice = find('#bathStatus')
@@ -177,8 +204,7 @@ export function bathRooms({ show, panel, send, enter, icon, resume }) {
       const symbol = topics.find(([name]) => name === room.topic)?.[1] || 'message-circle'
       b.innerHTML = `${icon(symbol)}<span class="bathSummary"><strong></strong><small></small></span><span class="seats" aria-hidden="true"></span><span class="capacity"></span><span class="joinLabel"></span>`
       b.querySelector('strong').textContent = room.title || room.topic
-      b.querySelector('small').textContent =
-        (room.title ? room.topic + ' · ' : '') + room.number + '호'
+      b.querySelector('small').textContent = (room.title ? room.topic + ' · ' : '') + room.number + '호'
       for (let i = 0; i < 8; i++) {
         const seat = document.createElement('b')
         if (i < room.count) seat.className = 'occupied'

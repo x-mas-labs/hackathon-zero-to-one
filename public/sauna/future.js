@@ -56,7 +56,7 @@ function gapField(key, text, n) {
     '</div>'
   )
 }
-async function edit(talk, name, chart, old) {
+async function edit(talk, name, chart, owner, old) {
   const birth = isoDate(chart.birth)
   const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)
   if (Number(today.replaceAll('-', '')) - Number(birth.replaceAll('-', '')) < 190000) {
@@ -162,7 +162,7 @@ async function edit(talk, name, chart, old) {
         gapSummary(p) +
         '<br>만 19세 이상 확인을 위해 생일을 전송해요. 출생연도·성별·일간·오행·답변은 삭제할 때까지 추천에만 써요. 서로 원하면 대화가 열려요.</small>' +
         check('agree', npc('future.edit.11'), false),
-      submit: localTest() ? '테스트 계정으로 등록' : '로그인하고 등록',
+      submit: localTest() ? '테스트 계정으로 등록' : old ? '수정 내용 저장' : owner ? '등록하기' : '로그인하고 등록',
       options: [
         ['edit', '답변 수정'],
         [null, '그만두기'],
@@ -194,6 +194,11 @@ async function account() {
   let owner = await api.currentGoogleUser()
   return {
     get owner() { return owner },
+    onAccountChange: api.onAccountChange,
+    async refreshOwner() {
+      owner = await api.currentGoogleUser()
+      return owner
+    },
     async request(cmd, payload) {
       if (!owner) owner = await api.requireGoogle()
       return api.futureRequest(owner, cmd, payload)
@@ -221,7 +226,7 @@ async function person(talk, state, peer, request, owner) {
     (common.length ? '공통 관심사 · ' + common.join(', ') : npc('future.person.6'))
   const options = [
     ['insight', '추천 이유 더 보기'],
-    ...(peer.lines
+    ...(peer.paired || peer.lines
       ? [['chat', '서로 수락 · 대화 열기']]
       : peer.liked
         ? []
@@ -244,11 +249,13 @@ async function person(talk, state, peer, request, owner) {
     }
   } while (cmd === 'insight')
   if (cmd !== 'chat') return cmd ? request(cmd, { token }) : state
-  while (peer?.lines) {
-    const body = await talk.ask(peer.name + '님과의 대화 · ' + peer.lines.length + '/100', {
+  // Legacy servers embed lines on the card. Compact lists never include chat contents.
+  let chat = peer.lines ? { lines: peer.lines, total: peer.lines.length } : await request('chat', { token })
+  while (chat?.lines) {
+    const body = await talk.ask(peer.name + '님과의 대화 · ' + chat.total + '/100', {
       fields:
         '<div class="futureCard">' +
-        (peer.lines
+        (chat.lines
           .slice(-10)
           .map((l) => safe((l.mine ? '나' : peer.name) + ' · ' + l.body))
           .join('<br>') || npc('future.person.9')) +
@@ -259,24 +266,55 @@ async function person(talk, state, peer, request, owner) {
         [null, '목록으로'],
       ],
       read: (form) =>
-        peer.lines.length >= 100
+        chat.total >= 100
           ? { error: npc('future.person.10') }
           : form.elements.line.value.trim()
             ? { value: form.elements.line.value.trim() }
             : { error: npc('future.person.11') },
     })
     if (body === null) break
-    state = await request(body ? 'send' : 'load', { token, body })
-    peer = state.people?.find((v) => v.token === token)
+    const result = await request(body ? 'send' : 'chat', { token, body })
+    if (result?.people) {
+      state = result
+      const lines = state.people.find((v) => v.token === token)?.lines
+      chat = lines && { lines, total: lines.length }
+    } else chat = result
   }
-  return state
+  return chat?.lines ? state : request('load')
+}
+
+async function register(talk, api, request, data) {
+  // A guest only logs in after consent. Check for a profile before sending the draft.
+  let existing = api.owner ? null : await request('load')
+  if (!existing) {
+    const result = await request('save', { ...data, createOnly: true })
+    if (!result?.exists) {
+      await talk.say(npc('future.future.3'))
+      return
+    }
+    // Another tab registered after load. Recover the current menu, including pause state.
+    existing = await request('load')
+    if (!existing) {
+      await talk.say(npc('future.future.9'))
+      return
+    }
+  }
+  const replace = await talk.choose(npc('future.future.10'), [
+    [false, '기존 소개 유지'],
+    [true, '방금 입력한 답변으로 수정'],
+  ])
+  return replace ? request('save', data) : existing
 }
 
 export async function future(talk, name, getChart, beforeRegistration) {
+  let unsubscribe
   try {
     const api = await account()
+    unsubscribe = api.onAccountChange?.((next) => {
+      if (api.owner && next !== api.owner) talk.discard()
+    })
     const request = (cmd, payload = {}) =>
-      talk.wait(npc('future.future.1'), api.request(cmd, payload))
+      talk.wait(npc('future.future.1'), api.request(cmd, { ...payload, compact: true }))
     let state = api.owner ? await request('load') : null
     if (
       !api.owner &&
@@ -289,10 +327,13 @@ export async function future(talk, name, getChart, beforeRegistration) {
     if (!state) {
       const chart = await getChart()
       if (beforeRegistration && !(await beforeRegistration(chart))) return
-      const data = await edit(talk, name, chart)
-      if (!data) return
-      await request('save', data)
-      return await talk.say(npc('future.future.3'))
+      // The optional love reading can sign a guest in while this menu is open.
+      if (!api.owner && beforeRegistration && (await api.refreshOwner())) state = await request('load')
+      if (!state) {
+        const data = await edit(talk, name, chart, api.owner)
+        if (!data) return
+        state = await register(talk, api, request, data)
+      }
     }
     while (state) {
       const people = state.people || []
@@ -307,8 +348,9 @@ export async function future(talk, name, getChart, beforeRegistration) {
         [
           ...people.map((v) => [
             v,
-            v.name + (v.lines ? ' · 대화 가능' : v.liked ? ' · 답변 대기' : ' · ' + v.title),
+            v.name + (v.paired || v.lines ? ' · 대화 가능' : v.liked ? ' · 답변 대기' : ' · ' + v.title),
           ]),
+          ...(state.next ? [['matches', '다음 대화 보기']] : []),
           ['load', '새로고침'],
           ['edit', '내 답변 수정'],
           state.paused ? ['resume', '소개 재개'] : ['pause', '소개 잠시 멈추기'],
@@ -318,8 +360,9 @@ export async function future(talk, name, getChart, beforeRegistration) {
       )
       if (!cmd) return
       if (typeof cmd === 'object') state = await person(talk, state, cmd, request, api.owner)
+      else if (cmd === 'matches') state = await request('matches', { after: state.next })
       else if (cmd === 'edit') {
-        const data = await edit(talk, name, await getChart(), state.profile)
+        const data = await edit(talk, name, await getChart(), api.owner, state.profile)
         if (data) state = await request('save', data)
       } else if (
         cmd !== 'delete' ||
@@ -338,5 +381,7 @@ export async function future(talk, name, getChart, beforeRegistration) {
         ? npc('future.future.8')
         : npc('future.future.9'),
     )
+  } finally {
+    unsubscribe?.()
   }
 }

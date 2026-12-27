@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useStories, type StoryRequest } from './useStories'
+import { useState } from 'react'
 import { ArrowLeft, RefreshCw } from 'lucide-react'
 
 type Line = { id: string; body: string; mine: boolean }
@@ -6,57 +7,14 @@ type Pair = Line & { comments: Line[] }
 const tabs = ['고민 남기기', '답해 주기', '내 보관함'] as const
 type Tab = (typeof tabs)[number]
 
-export function Exchange({ back }: { back?: () => void }) {
+export function Exchange({ back, requestStories }: { back?: () => void; requestStories: StoryRequest }) {
   const [tab, select] = useState<Tab>(tabs[0])
-  const [rows, setRows] = useState<Pair[]>([])
-  const [busy, wait] = useState(true)
-  const [message, notify] = useState('')
-  const [error, warn] = useState('')
   const [index, turn] = useState(0)
-  const request = useRef<AbortController | null>(null)
-  const queue = rows.filter((row) => !row.mine && !row.comments.length)
-  const waiting = queue[index % Math.max(1, queue.length)]
-  const history = rows.filter((row) => row.mine || row.comments[0]?.mine)
-  const asking = tab === tabs[0]
-  function change(t: Tab) {
-    select(t)
-    warn('')
-    notify('')
-  }
-  async function load(payload?: Record<string, string>) {
-    request.current?.abort()
-    const controller = new AbortController()
-    request.current = controller
-    wait(true)
-    warn('')
-    notify('')
-    try {
-      const key = localStorage.getItem('xauna.boardKey') || crypto.randomUUID()
-      localStorage.setItem('xauna.boardKey', key)
-      const result = await fetch('/api/stories', {
-        method: payload ? 'POST' : 'GET',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-story-key': key,
-          'x-sauna-room': 'exchange',
-        },
-        body: payload && JSON.stringify(payload),
-      })
-      const data = await result.json()
-      if (controller.signal.aborted) return
-      if (!result.ok) {
-        warn(data.error || '다시 시도해 주세요.')
-        return
-      }
-      setRows(data.stories)
-      turn(
-        Math.floor(
-          Math.random() *
-            Math.max(1, data.stories.filter((p: Pair) => !p.mine && !p.comments.length).length),
-        ),
-      )
-      switch (payload?.action) {
+  const { rows, busy, error, warn, message, notify, load } = useStories<Pair>(
+    'exchange', requestStories, (next, action) => {
+      const available = next.filter(row => !row.mine && !row.comments.length).length
+      turn(Math.floor(Math.random() * Math.max(1, available)))
+      switch (action) {
         case 'write':
           select(tabs[2])
           notify('고민을 보냈어요. 다른 분에게도 한 줄을 건네 볼까요?')
@@ -72,16 +30,17 @@ export function Exchange({ back }: { back?: () => void }) {
           notify('삭제했어요.')
           break
       }
-    } catch {
-      if (!controller.signal.aborted) warn('연결이 끊겼어요. 새로고침을 눌러 주세요.')
-    } finally {
-      if (!controller.signal.aborted) wait(false)
-    }
+    },
+  )
+  const queue = rows.filter((row) => !row.mine && !row.comments.length)
+  const waiting = queue[index % Math.max(1, queue.length)]
+  const history = rows.filter((row) => row.mine || row.comments[0]?.mine)
+  const asking = tab === tabs[0]
+  function change(t: Tab) {
+    select(t)
+    warn('')
+    notify('')
   }
-  useEffect(() => {
-    void load()
-    return () => request.current?.abort()
-  }, [])
   function moderate(row: Pair, answer?: Line) {
     const own = (answer ?? row).mine
     return (
@@ -209,7 +168,7 @@ export function Exchange({ back }: { back?: () => void }) {
       )}
       <div className="lineFoot">
         답이 오기 전에는 모든 방 손님에게 고민이 보여요. 답변 후에는 두 사람만 작성 시점부터 24시간
-        동안 이 브라우저에서 확인할 수 있어요. 손목키를 반납해도 남아요.
+        동안 이 브라우저에서 확인할 수 있어요. 기기 저장을 차단하면 새로고침 후 내 글을 찾지 못할 수 있어요.
       </div>
     </section>
   )

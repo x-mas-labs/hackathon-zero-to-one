@@ -1882,3 +1882,42 @@ body:has(.closet[open]) :is(#hud,#saunaHeat) {visibility:hidden}
 
 #eggSnacks {display:flex;gap:8px;margin-top:8px}
 #eggSnacks button {flex:1;min-width:0;height:auto;min-height:54px;white-space:normal}
+#load:has([role="alert"]) {
+  z-index: 9999;
+  text-align: center;
+  padding: 24px;
+  line-height: 1.55;
+  word-break: keep-all;
+}
+#load button {
+  margin-top: 16px;
+  background: #fff3d8;
+  color: #5b2619;
+  padding: 12px 22px;
+}
+#storageNotice {
+  position: fixed;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(92vw, 430px);
+  padding: 12px;
+  z-index: 10000;
+  background: #492616;
+  color: #fff3d8;
+  font-size: 15px;
+  word-break: keep-all;
+}
+
+/* Keep the welcome controls unobstructed while the desk scene loads. */
+#load.greeting {
+  justify-content: start;
+  padding-top: 8dvh;
+  pointer-events: none;
+}
+#load.greeting img {
+  width: min(56vw, 32vh, 280px);
+}
+#load.greeting span {
+  display: none;
+}

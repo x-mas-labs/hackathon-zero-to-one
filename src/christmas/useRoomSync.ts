@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 
 // Inbox and room never poll simultaneously. Pause when hidden or while confirming a decision.
 export function useRoomSync(
@@ -6,11 +6,13 @@ export function useRoomSync(
   delay: number,
   check: (active: () => boolean) => Promise<void>,
 ) {
+  // Match the listener and its callback to the committed inbox. A reconnect can
+  // arrive after the DOM changes but before passive effects subscribe again.
   const latest = useRef(check)
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = check
   }, [check])
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled) return
     let live = true
     let pending = false

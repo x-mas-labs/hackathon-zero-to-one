@@ -43,6 +43,7 @@ declare
   today date := (now() at time zone 'Asia/Seoul')::date;
   answer jsonb;
   compact boolean := coalesce(payload->'compact'='true'::jsonb, false);
+  create_only boolean := coalesce(payload->'createOnly'='true'::jsonb, false);
   cursor_token uuid := (payload->>'after')::uuid;
 begin
   if u is null then raise exception 'login'; end if;
@@ -70,8 +71,11 @@ begin
       and p->'hobbies' <@ '[0,1,2,3,4,5,6,7]'::jsonb) is not true then raise exception 'invalid'; end if;
     insert into xauna_private.future_profiles(owner,born,profile) values(u,extract(year from birthday),p)
     on conflict(owner) do update set profile=excluded.profile,consent_at=now()
-    where xauna_private.future_profiles.born=excluded.born;
-    if not found then raise exception 'year'; end if;
+    where not create_only and xauna_private.future_profiles.born=excluded.born;
+    if not found then
+      if create_only then return '{"exists":true}'::jsonb; end if;
+      raise exception 'year';
+    end if;
   elsif cmd='delete' then
     delete from xauna_private.future_profiles where owner=u;
     return null;

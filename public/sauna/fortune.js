@@ -2,7 +2,7 @@ import { loadMatch } from './match.js'
 import { clearVisitReadings, historyRows, writeRows, removeRows, enableShelf, accountShelf, readingRevision, legacyReading, removeLegacy } from './reading-storage.js'
 import { npc } from './npc-lines.js'
 import { birthClock, regions } from './birth-clock.js'
-import { readDate, reading, pillars } from './saju.js'
+import { comfortFor, pairFor, readDate, reading, pillars } from './saju.js'
 import { picture } from './saju-art.js'
 import { future, localTest } from './future.js'
 import { showInsight } from './insight.js'
@@ -135,8 +135,36 @@ async function chart(talk, reset = false, matching = false) {
   return current
 }
 
-function interpretation(c, id, i, partner) {
-  const r = (feeling) => reading(c.birth, c.time, partner, feeling, c.region)
+export function interpretation(c, id, i, pair = '') {
+  const comfort = (feeling) => comfortFor(c.me.stem, feeling)
+  if (id === 'basic') {
+    if (i === 0) return c.explanation.text
+    if (i === 1) return c.comfort + ' ' + c.keepsake
+    return c.heart + ' ' + comfort('contact')
+  }
+  if (id === 'love') {
+    if (i === 0) return c.heart + ' ' + comfort('wonder')
+    const today = [
+      npc('fortune.interpretation.1'),
+      npc('fortune.interpretation.2'),
+      npc('fortune.interpretation.3'),
+      npc('fortune.interpretation.4'),
+      npc('fortune.interpretation.5'),
+    ]
+    const day = Math.floor((Date.now() + 32400000) / 86400000)
+    return comfort('contact') + ' ' + today[(day + c.me.stem) % 5]
+  }
+  if (id === 'reunion') {
+    if (i === 0) return comfort('miss')
+    if (i === 1) return npc('fortune.interpretation.6') + comfort('settle')
+    return npc('fortune.interpretation.7') + comfort('contact')
+  }
+  if (id === 'crush') {
+    if (i === 0) return comfort('wonder')
+    if (i === 1) return npc('fortune.interpretation.8') + comfort('contact')
+    return npc('fortune.interpretation.9') + c.keepsake
+  }
+  if (id === 'pair') return pair
   const rhythm = [
     '새로운 시도를 반기는',
     '따뜻한 반응에서 힘을 얻는',
@@ -144,39 +172,9 @@ function interpretation(c, id, i, partner) {
     '분명한 기준을 좋아하는',
     '조용히 관찰하는',
   ][Math.floor(c.me.stem / 2)]
-  const today = [
-    npc('fortune.interpretation.1'),
-    npc('fortune.interpretation.2'),
-    npc('fortune.interpretation.3'),
-    npc('fortune.interpretation.4'),
-    npc('fortune.interpretation.5'),
-  ]
-  const day = Math.floor((Date.now() + 32400000) / 86400000)
-  const guide = {
-    basic: [c.explanation.text, c.comfort + ' ' + c.keepsake, c.heart + ' ' + r('contact').comfort],
-    love: [
-      c.heart + ' ' + r('wonder').comfort,
-      r('contact').comfort + ' ' + today[(day + c.me.stem) % 5],
-    ],
-    reunion: [
-      r('miss').comfort,
-      npc('fortune.interpretation.6') + r('settle').comfort,
-      npc('fortune.interpretation.7') + r('contact').comfort,
-    ],
-    crush: [
-      r('wonder').comfort,
-      npc('fortune.interpretation.8') + r('contact').comfort,
-      npc('fortune.interpretation.9') + c.keepsake,
-    ],
-    pair: [partner ? r('unsure').pair : ''],
-    money: [npc('fortune.interpretation.10')],
-    work: [npc('fortune.interpretation.11')],
-    school: [npc('fortune.interpretation.12')],
-  }
-  return (
-    (['money', 'work', 'school'].includes(id) ? rhythm + npc('fortune.interpretation.13') : '') +
-    guide[id][i]
-  )
+  const topic = id === 'money' ? npc('fortune.interpretation.10')
+    : id === 'work' ? npc('fortune.interpretation.11') : npc('fortune.interpretation.12')
+  return rhythm + npc('fortune.interpretation.13') + topic
 }
 async function display(talk, item, save = false, choices) {
   let saved = true
@@ -243,11 +241,12 @@ async function openReading(talk, id, index, partner) {
     if (pay === 'fail') await talk.say(npc('fortune.openReading.3'))
     if (pay !== 'paid') return false
   }
-  const subject = c.me.title + (partner ? ' × ' + reading(partner).me.title : '')
+  const { them, pair } = pairFor(c.me.stem, partner)
+  const subject = c.me.title + (them ? ' × ' + them.title : '')
   await display(
     talk,
     {
-      code, id, title, subject, text: interpretation(c, id, index, partner),
+      code, id, title, subject, text: interpretation(c, id, index, pair),
       notes: id === 'basic' && index === 0 ? readingNotes(c.detail) : undefined,
     },
     id !== 'love',

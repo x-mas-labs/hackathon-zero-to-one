@@ -1,3 +1,4 @@
+import { localStore } from './safe-storage.js'
 import { npc } from './npc-lines.js'
 import { elements } from './fortune.js'
 import { conversation, Left } from './talk.js'
@@ -13,18 +14,10 @@ const safe = (text) =>
 const clean = (text) => text.normalize('NFKC').trim().replace(/\s+/g, ' ')
 
 export function visitorName() {
-  try {
-    return localStorage.getItem(nameKey) || ''
-  } catch {
-    return ''
-  }
+  return localStore.getItem(nameKey) || ''
 }
 function remember(name) {
-  try {
-    localStorage.setItem(nameKey, name)
-  } catch {
-    // Private browsing can refuse storage. The name still works for this visit.
-  }
+  localStore.setItem(nameKey, name)
 }
 
 async function askName(talk, line, current = '') {

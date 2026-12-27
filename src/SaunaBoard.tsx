@@ -1,5 +1,6 @@
 import { Exchange } from './Exchange'
-import { useEffect, useRef, useState } from 'react'
+import { useStories, type StoryRequest } from './useStories'
+import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowLeft,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react'
 import './sauna-board.css'
 
+type Client = { requestStories: StoryRequest }
 type Room = { room: number; name: string; hz: number }
 type Reply = { id: string; body: string; author: string; mine: boolean }
 type Post = Reply & {
@@ -80,17 +82,22 @@ function Shore({ room }: { room: number }) {
 const stamp = (p: Post) =>
   new Date(p.created).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
 
-function Board({ room, name, hz }: Room) {
-  const [posts, setPosts] = useState<Post[]>([])
+function Board({ room, name, hz, requestStories }: Room & Client) {
   const [filter, select] = useState('전체')
   const [popular, sort] = useState(false)
   const [page, turn] = useState(0)
   const [screen, open] = useState('list')
   const [topic, choose] = useState('자유게시판')
-  const [error, warn] = useState('')
-  const [notice, announce] = useState('')
-  const [busy, wait] = useState(true)
-  const request = useRef<AbortController | null>(null)
+  const { rows: posts, busy, error, warn, message: notice, notify: announce, load: update } =
+    useStories<Post>(room, requestStories, (next, action) => {
+      if (action === 'report') announce('신고를 접수하고 내 화면에서 숨겼어요.')
+      if (action === 'write' && next.length) {
+        select(topic)
+        sort(false)
+        turn(0)
+        go(next[0].id)
+      } else if (current && !next.some(p => p.id === current.id)) go('list')
+    })
   const current = posts.find((p) => p.id === screen)
   const list = posts.filter(
     (p) => filter === '전체' || filter === p.category || (filter === '내 글' && p.mine),
@@ -106,52 +113,6 @@ function Board({ room, name, hz }: Room) {
     choose(category)
     go('write')
   }
-  async function update(payload?: Record<string, string>) {
-    request.current?.abort()
-    const controller = new AbortController()
-    request.current = controller
-    announce('')
-    wait(true)
-    warn('')
-    try {
-      const key = localStorage.getItem('xauna.boardKey') || crypto.randomUUID()
-      localStorage.setItem('xauna.boardKey', key)
-      const response = await fetch('/api/stories', {
-        method: payload ? 'POST' : 'GET',
-        signal: controller.signal,
-        headers: {
-          'x-story-key': key,
-          'x-sauna-room': String(room),
-          'Content-Type': 'application/json',
-        },
-        body: payload && JSON.stringify(payload),
-      })
-      const data = await response.json()
-      if (controller.signal.aborted) return false
-      if (!response.ok) {
-        warn(data.error || '다시 시도해 주세요.')
-        return false
-      }
-      if (payload?.action === 'report') announce('신고를 접수하고 내 화면에서 숨겼어요.')
-      setPosts(data.stories)
-      if (payload?.action === 'write') {
-        select(topic)
-        sort(false)
-        turn(0)
-        go(data.stories[0].id)
-      } else if (current && !data.stories.some((p: Post) => p.id === current.id)) go('list')
-      return true
-    } catch {
-      if (!controller.signal.aborted) warn('게시판에 연결하지 못했어요. 다시 시도해 주세요.')
-      return false
-    } finally {
-      if (!controller.signal.aborted) wait(false)
-    }
-  }
-  useEffect(() => {
-    void update()
-    return () => request.current?.abort()
-  }, [])
   function moderate(item: Reply) {
     return (
       <button
@@ -191,7 +152,7 @@ function Board({ room, name, hz }: Room) {
       </div>
     )
   }
-  if (screen === 'exchange') return <Exchange back={() => go('list')} />
+  if (screen === 'exchange') return <Exchange requestStories={requestStories} back={() => go('list')} />
   const review = topic === '후기'
   return (
     <>
@@ -422,9 +383,9 @@ function Board({ room, name, hz }: Room) {
 export function mountBoard(
   container: HTMLElement,
   panel: HTMLDialogElement,
-  room: Room | { exchange: true },
+  room: (Room | { exchange: true }) & Client,
 ) {
   const root = createRoot(container)
   panel.addEventListener('close', () => root.unmount(), { once: true })
-  root.render('exchange' in room ? <Exchange /> : <Board {...room} />)
+  root.render('exchange' in room ? <Exchange requestStories={room.requestStories} /> : <Board {...room} />)
 }

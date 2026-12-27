@@ -1,4 +1,5 @@
-import { optionalFonts, posePublisher, openMailLink } from './game-runtime.js'
+import { openStoryBoard } from './stories.js'
+import { optionalFonts, posePublisher, openMailLink, reconnectSchedule } from './game-runtime.js'
 import { openMatch } from './match.js'
 import { localStore } from './safe-storage.js'
 import { checkIn, visitPanel, wrist } from './visit.js'
@@ -430,6 +431,10 @@ function addRoomThermometer(area, roomId) {
   ball(gauge, 0, 0, 0.112, 0.028, 0.028, 0.017, brass)
 }
 
+function clearGuests() {
+  for (const actor of others.values()) dispose(actor)
+  others.clear()
+}
 function go(n, returning = false) {
   glideX = glideZ = 0
   friends.clear()
@@ -438,8 +443,7 @@ function go(n, returning = false) {
     bath = null
   }
   document.body.classList.toggle('rooftop', n === 10)
-  for (const actor of others.values()) dispose(actor)
-  others.clear()
+  clearGuests()
   const from = id
   arrivalYaw = null
   const entrance = n === -1
@@ -572,11 +576,7 @@ function updateLocation() {
       if (!rooms[id]) return
       mixer.hidden = true
       show(rooms[id][0] + ' 싸우나', '<div id="boardRoot">게시판을 불러오는 중…</div>')
-      window.dispatchEvent(
-        new CustomEvent('xauna-board', {
-          detail: { room: id, name: rooms[id][0], hz: rooms[id][1] },
-        }),
-      )
+      openStoryBoard({ room: id, name: rooms[id][0], hz: rooms[id][1] })
     }
   }
   const n = inLobby ? -1 : id
@@ -1029,16 +1029,21 @@ world.onpointermove = (e) => {
   px = e.clientX
   py = e.clientY
 }
+const guestTarget = new T.Vector3()
+const retries = reconnectSchedule(connect)
+window.addEventListener('online', retries.online)
 function connect() {
   ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/api/sauna')
+  ws.onopen = () => retries.opened(performance.now())
   ws.onclose = () => {
+    retries.closed(performance.now())
+    clearGuests()
     friends.clear()
     chat.disconnect()
     if (id === 10) {
       go(-1)
       notify('연결이 끊겨 고민방에서 나왔어요.')
     } else baths.receive({ error: '서버 연결이 끊겼어요. 잠시 후 새로고침해 주세요.' })
-    setTimeout(connect, 2200)
   }
   ws.onmessage = (e) => {
     const packet = JSON.parse(e.data)
@@ -1306,7 +1311,7 @@ function frame(now) {
       others.delete(k)
       continue
     }
-    let dest = new T.Vector3(xx, 0, zz)
+    const dest = guestTarget.set(xx, 0, zz)
     o.pose(t, Math.min(1, o.position.distanceTo(dest) * 3), s, p, seatHeight(xx, zz))
     o.position.lerp(dest, s ? 1 : Math.min(dt * 11, 1))
     o.rotation.y = r
@@ -1482,6 +1487,11 @@ function frame(now) {
     updateShop?.()
     viewer.render(renderer, t)
   } else {
+    if (others.size) {
+      camera.updateMatrixWorld()
+      const pixelScale = world.height * camera.projectionMatrix.elements[5]
+      for (const actor of others.values()) actor.updateDetail(camera.matrixWorldInverse.elements, pixelScale)
+    }
     renderer.render(scene, camera)
     chat.project(camera, me, others)
   }

@@ -28,14 +28,18 @@ type Packet = {
   text?: string
   a?: number[]
 }
-async function session(n: number, run: (clients: Client[]) => Promise<void>) {
+async function session(
+  n: number,
+  run: (clients: Client[]) => Promise<void>,
+  autoPong = (_i: number) => true,
+) {
   const server = createServer()
   attachSauna(server)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address()
   if (!address || typeof address === 'string') throw Error('No test port')
-  const clients = Array.from({ length: n }, () => new Client('127.0.0.1:' + address.port))
+  const clients = Array.from({ length: n }, (_, i) => new Client('127.0.0.1:' + address.port, autoPong(i)))
   try {
     await Promise.all(clients.map((c) => once(c.ws, 'open')))
     await run(clients)
@@ -47,8 +51,8 @@ async function session(n: number, run: (clients: Client[]) => Promise<void>) {
 class Client {
   ws: WebSocket
   log: Packet[] = []
-  constructor(host: string) {
-    this.ws = new WebSocket('ws://' + host + '/api/sauna', { origin: 'http://' + host })
+  constructor(host: string, autoPong = true) {
+    this.ws = new WebSocket('ws://' + host + '/api/sauna', { origin: 'http://' + host, autoPong })
     this.ws.on('message', (data) => this.log.push(JSON.parse(data.toString())))
   }
   send(value: unknown) {
@@ -444,17 +448,49 @@ it('expires report evidence on room change or after five minutes', async () => {
   })
 })
 
-it('waits for remote eviction confirmation before reporting success and relays card changes', async () => {
-  let retry: (() => Promise<boolean>) | undefined
+it('releases an unresponsive host while a quiet peer keeps its seat beyond lease expiry', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  try {
+    await session(2, async ([host, guest]) => {
+      const { joined } = await host.bath('create')
+      await guest.bath('join', joined!.id)
+      const closed = once(host.ws, 'close')
+      const released = guest.until(p => p.type === 'presence' && p.local === 1)
+      for (let i = 1; i <= 5; i++) {
+        const idlePing = once(guest.ws, 'ping')
+        const unanswered = i <= 2 ? once(host.ws, 'ping') : undefined
+        await vi.advanceTimersByTimeAsync(15000)
+        await Promise.all([idlePing, unanswered])
+        if (i === 3) await Promise.all([closed, released])
+        // The automatic pong is queued before this roster request on the same socket.
+        const { roster } = await guest.bath('members')
+        if (i === 2) expect(roster).toHaveLength(2)
+        if (i >= 3) {
+          expect(host.ws.readyState).toBe(WebSocket.CLOSED)
+          expect(roster).toMatchObject([{ host: true, mine: true }])
+        }
+      }
+    }, i => i !== 0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each(['evict', 'evicted'])('recovers a lost %s and confirms eviction exactly once across servers', async lost => {
+  let dropped = false
+  let acknowledgements = 0
   const bus = testBus()
   const connect: Connect = async (receive, status) => {
     const link = await bus(receive, status)
     return {
       close: link.close,
       async send(e) {
-        if (e.kind === 'message' && e.packet.type === 'evict') {
-          retry = () => link.send(e)
-          return false
+        if (e.kind === 'message') {
+          if (e.packet.type === 'evicted') acknowledgements++
+          if (!dropped && e.packet.type === lost) {
+            dropped = true
+            return false
+          }
         }
         return link.send(e)
       },
@@ -481,13 +517,22 @@ it('waits for remote eviction confirmation before reporting success and relays c
     const { joined } = await a.bath('create')
     await b.bath('join', joined!.id)
     const { roster } = await a.bath('members')
-    a.send({ type: 'bath', op: 'kick', peer: roster![1].peer })
-    expect(await a.until(p => p.type === 'bath')).toMatchObject({ removed: false, removing: true })
-    expect(retry).toBeDefined()
-    const done = a.until(p => !!p.removed)
-    const gone = b.until(p => !!p.kicked)
-    await retry!()
-    await Promise.all([done, gone])
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const gone = b.until(p => !!p.kicked)
+      a.send({ type: 'bath', op: 'kick', peer: roster![1].peer })
+      expect(await a.until(p => p.type === 'bath')).toMatchObject({ removed: false, removing: true })
+      expect(dropped).toBe(true)
+      const done = a.until(p => !!p.removed)
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(acknowledgements).toBe(lost === 'evicted' ? 2 : 1)
+      await Promise.all([done, gone])
+      await vi.advanceTimersByTimeAsync(3000)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(a.log.filter(p => p.removed)).toHaveLength(1)
+    expect(b.log.filter(p => p.kicked)).toHaveLength(1)
     a.send({ type: 'chat', channel: 'room', room: 10, text: 'after' })
     await a.until(p => p.text === 'after')
     await b.bath('list')

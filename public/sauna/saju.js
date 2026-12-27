@@ -223,14 +223,23 @@ function explain(me, counts) {
   return { dayName, seasonName, distribution, text: origin + '\n전체 오행에서는 ' + distribution + '\n' + blend }
 }
 
+export function comfortFor(stem, feeling) {
+  return comforts[feeling][stemElement[stem]]
+}
+
+export function pairFor(stem, partner) {
+  const them = partner && person(pillars(partner))
+  const pair = them && pairs[mod(stemElement[them.stem] - stemElement[stem], 5)]
+  return { them, pair }
+}
+
 export function reading(birth, time, partner, feeling = 'unsure', region) {
   const { chart, interval } = birthChart(birth, time, region)
   const counts = elements.map(
     (element) => chart.flatMap((p) => p.elements).filter((e) => e === element).length,
   )
   const me = person(chart)
-  const self = stemElement[me.stem]
-  const them = partner && person(pillars(partner))
+  const { them, pair } = pairFor(me.stem, partner)
   return {
     pillars: chart,
     detail: analyzeChart(chart, me.season, interval),
@@ -241,8 +250,8 @@ export function reading(birth, time, partner, feeling = 'unsure', region) {
     heart: hearts[me.stem],
     season: seasons[me.season],
     theirSeason: them && seasons[them.season],
-    pair: them && pairs[mod(stemElement[them.stem] - self, 5)],
-    comfort: comforts[feeling][self],
+    pair,
+    comfort: comfortFor(me.stem, feeling),
     keepsake: keepsakes[counts.indexOf(Math.min(...counts))],
   }
 }

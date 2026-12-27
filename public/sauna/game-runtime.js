@@ -95,3 +95,29 @@ export function seatProximity(makePoint) {
     return near
   }
 }
+
+// Spread reconnects after a shared outage. Short-lived handshakes must not
+// reset the delay, or a failing server will see every client retry in lockstep.
+export function reconnectSchedule(connect, random = Math.random) {
+  let timer, openedAt, failures = 0
+  function retry() {
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timer = undefined
+    connect()
+  }
+  return {
+    opened(now) {
+      openedAt = now
+    },
+    closed(now) {
+      if (timer !== undefined) return
+      if (openedAt !== undefined && now - openedAt >= 15000) failures = 0
+      openedAt = undefined
+      const delay = Math.min(25000, 2000 * 2 ** failures)
+      failures = Math.min(failures + 1, 4)
+      timer = setTimeout(retry, delay * (0.8 + random() * 0.4))
+    },
+    online: retry,
+  }
+}

@@ -25,6 +25,7 @@ class Visitor extends WebSocket {
   lease = ''
   until = 0
   busy = false
+  unansweredPings = 0
   evidence = new Map<string, Record<string, unknown> & { expires: number }>()
   lastPoseAt = 0
   blocked = new Set<string>()
@@ -54,6 +55,8 @@ export function attachSauna(
   )
   const scopes = new Map<Scope, Set<Visitor>>()
   const pendingKicks = new Map<string, () => void>()
+  // A remote retry may mean our ACK was lost. Keep receipts only for the relay window.
+  const kickReceipts = new Map<string, number>()
   function evict(scope: Scope, lease: string) {
     const target = members(scope).find((p) => p.lease === lease)
     if (!target) return false
@@ -96,8 +99,20 @@ export function attachSauna(
   }
   function dispatch(scope: Scope | null, packet: Record<string, unknown>, sender?: Visitor) {
     if (packet.type === 'evict') {
-      if (typeof scope === 'string' && evict(scope, String(packet.lease)) && packet.nonce)
-        void bridge.message(scope, { type: 'evicted', nonce: packet.nonce })
+      if (typeof scope !== 'string' || typeof packet.lease !== 'string') return
+      // Older nodes send no nonce and do not expect an acknowledgement.
+      if (typeof packet.nonce !== 'string') {
+        evict(scope, packet.lease)
+        return
+      }
+      const receipt = JSON.stringify([scope, packet.lease, packet.nonce])
+      const now = Date.now()
+      if ((kickReceipts.get(receipt) ?? 0) <= now) {
+        if (!evict(scope, packet.lease)) return
+        if (kickReceipts.size >= 256) kickReceipts.delete(kickReceipts.keys().next().value!)
+        kickReceipts.set(receipt, now + 10000)
+      }
+      void bridge.message(scope, { type: 'evicted', nonce: packet.nonce })
       return
     }
     if (packet.type === 'evicted') {
@@ -165,6 +180,7 @@ export function attachSauna(
   server.once('close', () => {
     for (const s of ws.clients) s.terminate()
     bridge.close()
+    clearInterval(heartbeat)
     clearInterval(leases)
     ws.close()
   })
@@ -173,16 +189,31 @@ export function attachSauna(
       Array.isArray(a) && a.length === 2 && a.every((n) => Number.isInteger(n) && n >= 0 && n <= 8)
     )
   }
+  // Browsers answer protocol pings even if the game's render loop is paused.
+  const heartbeat = setInterval(() => {
+    for (const peer of ws.clients) {
+      if (peer.readyState !== WebSocket.OPEN) continue
+      if (peer.unansweredPings >= 2) {
+        peer.terminate()
+        continue
+      }
+      peer.unansweredPings++
+      peer.ping()
+    }
+  }, 15000)
+  heartbeat.unref()
   let renewing = false
   const leases = setInterval(async () => {
     const now = Date.now()
+    for (const [key, until] of kickReceipts) if (until <= now) kickReceipts.delete(key)
     for (const p of ws.clients)
       for (const [key, m] of p.evidence) if (m.expires <= now) p.evidence.delete(key)
     const seated = [...ws.clients].filter((p) => p.bath && p.readyState === 1)
     for (const p of seated) if (p.until <= Date.now()) p.terminate()
-    if (renewing || !seated.some((p) => p.until - Date.now() < 35000)) return
+    const responsive = seated.filter((p) => p.readyState === WebSocket.OPEN && p.unansweredPings < 2)
+    if (renewing || !responsive.some((p) => p.until - now < 35000)) return
     renewing = true
-    const pending = seated.map((p) => ({ p, lease: p.lease }))
+    const pending = responsive.map((p) => ({ p, lease: p.lease }))
     try {
       const next = await registry.renew(new Set(pending.map((pair) => pair.lease)))
       for (const { p, lease } of pending)
@@ -249,6 +280,9 @@ export function attachSauna(
   }
   ws.on('connection', (s) => {
     s.on('error', () => s.terminate())
+    s.on('pong', () => {
+      s.unansweredPings = 0
+    })
     let start = Date.now(),
       frames = 0
     bridge.open()

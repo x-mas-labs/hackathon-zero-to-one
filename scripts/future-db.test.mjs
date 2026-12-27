@@ -109,16 +109,39 @@ it('ranks day stems and the entire distribution independently, without leaking e
   }
 }, 20000)
 
+const profile = {
+  name: '달빛', word: '', gender: '여성', title: '촛불', same: true, younger: 0, older: 0,
+  hobbies: [], stem: 3, counts: [0, 2, 2, 1, 1],
+  traits: [0, 0, 0, 0, 0, 0], ideal: [0, 0, 0, 0, 0, 0],
+}
+
+it('allows only the first new registration and preserves a paused profile until explicitly edited', async () => {
+  const { db, call } = await futureDb()
+  try {
+    const id = crypto.randomUUID()
+    const draft = { birth: '1995-01-01', consent: true, compact: true, profile }
+    const register = (name) => call(id, 'save', {
+      ...draft, createOnly: true, profile: { ...profile, name },
+    })
+    expect(await call(id, 'load')).toBeNull()
+    const results = await Promise.all([register('첫째'), register('둘째')])
+    expect(results.filter(result => result.exists)).toEqual([{ exists: true }])
+    const saved = results.find(result => result.profile).profile
+    await call(id, 'pause')
+    await expect(register('새 이름')).resolves.toEqual({ exists: true })
+    await expect(call(id, 'load')).resolves.toEqual({ paused: true, profile: saved })
+    await expect(call(id, 'save', { ...draft, birth: '1996-01-01' })).rejects.toThrow('year')
+    await expect(call(id, 'save', draft)).resolves.toEqual({ paused: true, profile })
+  } finally {
+    await db.close()
+  }
+}, 20000)
+
 it('pages past 30 mutual pairs, keeps recommendations, returns only the chosen latest 10 lines', async () => {
   const { db, call } = await futureDb()
   try {
     const id = crypto.randomUUID()
     const request = (cmd, payload = {}) => call(id, cmd, { ...payload, compact: true })
-    const profile = {
-      name: '달빛', word: '', gender: '여성', title: '촛불', same: true, younger: 0, older: 0,
-      hobbies: [], stem: 3, counts: [0, 2, 2, 1, 1],
-      traits: [0, 0, 0, 0, 0, 0], ideal: [0, 0, 0, 0, 0, 0],
-    }
     await request('save', { birth: '1995-01-01', consent: true, profile })
     const me = (await db.query('select token from xauna_private.future_profiles')).rows[0].token
     await db.exec(`

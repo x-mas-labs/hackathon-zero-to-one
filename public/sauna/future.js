@@ -56,7 +56,7 @@ function gapField(key, text, n) {
     '</div>'
   )
 }
-async function edit(talk, name, chart, old) {
+async function edit(talk, name, chart, owner, old) {
   const birth = isoDate(chart.birth)
   const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)
   if (Number(today.replaceAll('-', '')) - Number(birth.replaceAll('-', '')) < 190000) {
@@ -162,7 +162,7 @@ async function edit(talk, name, chart, old) {
         gapSummary(p) +
         '<br>만 19세 이상 확인을 위해 생일을 전송해요. 출생연도·성별·일간·오행·답변은 삭제할 때까지 추천에만 써요. 서로 원하면 대화가 열려요.</small>' +
         check('agree', npc('future.edit.11'), false),
-      submit: localTest() ? '테스트 계정으로 등록' : '로그인하고 등록',
+      submit: localTest() ? '테스트 계정으로 등록' : old ? '수정 내용 저장' : owner ? '등록하기' : '로그인하고 등록',
       options: [
         ['edit', '답변 수정'],
         [null, '그만두기'],
@@ -195,6 +195,10 @@ async function account() {
   return {
     get owner() { return owner },
     onAccountChange: api.onAccountChange,
+    async refreshOwner() {
+      owner = await api.currentGoogleUser()
+      return owner
+    },
     async request(cmd, payload) {
       if (!owner) owner = await api.requireGoogle()
       return api.futureRequest(owner, cmd, payload)
@@ -279,6 +283,29 @@ async function person(talk, state, peer, request, owner) {
   return chat?.lines ? state : request('load')
 }
 
+async function register(talk, api, request, data) {
+  // A guest only logs in after consent. Check for a profile before sending the draft.
+  let existing = api.owner ? null : await request('load')
+  if (!existing) {
+    const result = await request('save', { ...data, createOnly: true })
+    if (!result?.exists) {
+      await talk.say(npc('future.future.3'))
+      return
+    }
+    // Another tab registered after load. Recover the current menu, including pause state.
+    existing = await request('load')
+    if (!existing) {
+      await talk.say(npc('future.future.9'))
+      return
+    }
+  }
+  const replace = await talk.choose(npc('future.future.10'), [
+    [false, '기존 소개 유지'],
+    [true, '방금 입력한 답변으로 수정'],
+  ])
+  return replace ? request('save', data) : existing
+}
+
 export async function future(talk, name, getChart, beforeRegistration) {
   let unsubscribe
   try {
@@ -300,10 +327,13 @@ export async function future(talk, name, getChart, beforeRegistration) {
     if (!state) {
       const chart = await getChart()
       if (beforeRegistration && !(await beforeRegistration(chart))) return
-      const data = await edit(talk, name, chart)
-      if (!data) return
-      await request('save', data)
-      return await talk.say(npc('future.future.3'))
+      // The optional love reading can sign a guest in while this menu is open.
+      if (!api.owner && beforeRegistration && (await api.refreshOwner())) state = await request('load')
+      if (!state) {
+        const data = await edit(talk, name, chart, api.owner)
+        if (!data) return
+        state = await register(talk, api, request, data)
+      }
     }
     while (state) {
       const people = state.people || []
@@ -332,7 +362,7 @@ export async function future(talk, name, getChart, beforeRegistration) {
       if (typeof cmd === 'object') state = await person(talk, state, cmd, request, api.owner)
       else if (cmd === 'matches') state = await request('matches', { after: state.next })
       else if (cmd === 'edit') {
-        const data = await edit(talk, name, await getChart(), state.profile)
+        const data = await edit(talk, name, await getChart(), api.owner, state.profile)
         if (data) state = await request('save', data)
       } else if (
         cmd !== 'delete' ||

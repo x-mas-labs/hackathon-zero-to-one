@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { checkIn } from '../../public/sauna/visit.js'
-import { chatAtDesk, keepMemory, readFortune } from '../../public/sauna/intro.js'
+import { chatAtDesk, keepMemory, readFortune, visitorName } from '../../public/sauna/intro.js'
 import { keepCrush } from '../../public/sauna/crushMemory.js'
 import { conversation } from '../../public/sauna/talk.js'
 
@@ -596,4 +596,19 @@ it('lets visitors skip before the scenery and font promise settle', async () => 
   expect(await pending).toMatch(/^\d{3}$/)
   expect(document.querySelector('#reception')).toBeNull()
   expect(document.querySelector('#load')!.classList.contains('greeting')).toBe(false)
+})
+
+it('retains the chosen name in this tab when the device refuses writes', async () => {
+  local.setItem = () => { throw new DOMException('full', 'QuotaExceededError') }
+  const pending = checkIn({})
+  await next('어서 와요')
+  await next('처음 뵙는 분')
+  await fill({ name: '햇살' })
+  await pick('이렇게 불러 주세요')
+  await pick('네, 맞아요')
+  await vi.waitFor(() => expect(visitorName()).toBe('햇살'))
+  document.querySelector<HTMLElement>('.talkSkip')!.click()
+  await pending
+  expect(visitorName()).toBe('햇살')
+  expect(local.items.has('xauna.visitor.name')).toBe(false)
 })

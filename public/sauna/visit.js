@@ -1,5 +1,6 @@
 import { clearVisitReadings } from './reading-storage.js'
-import { localStore, sessionStore } from './safe-storage.js'
+import { openStoryBoard, requestStories } from './stories.js'
+import { sessionStore } from './safe-storage.js'
 import { resetVisitChart, wristService } from './fortune.js'
 import { rooms } from './catalog.js'
 import { welcome, visitorName } from './intro.js'
@@ -92,18 +93,6 @@ function noteEditor(container, number, done, submitLabel) {
   field.focus({ preventScroll: true })
 }
 
-async function daily(payload) {
-  const key = localStore.getItem('xauna.boardKey') || crypto.randomUUID()
-  localStore.setItem('xauna.boardKey', key)
-  const response = await fetch('/api/stories', {
-    method: payload ? 'POST' : 'GET',
-    headers: { 'x-story-key': key, 'x-sauna-room': 'daily', 'Content-Type': 'application/json' },
-    body: payload && JSON.stringify(payload),
-  })
-  const data = await response.json()
-  if (!response.ok) throw Error(data.error || '잠시 후 다시 시도해 주세요.')
-  return data.stories
-}
 function dailyList(target, back) {
   target.innerHTML = ticket(
     '하루 한 줄',
@@ -116,7 +105,8 @@ function dailyList(target, back) {
     status.textContent = '불러오는 중이에요.'
     list.inert = true
     try {
-      const rows = await daily(payload)
+      const rows = await requestStories('daily', payload)
+      if (!list.isConnected) return
       list.replaceChildren()
       status.textContent =
         payload?.action === 'report'
@@ -174,7 +164,7 @@ export function visitPanel(panel, number, show, returning = false) {
     if (!checkout)
       target.querySelector('#exchangeEntry').onclick = () => {
         show('한 줄 고민', '<div id="boardRoot">한 줄 고민을 불러오는 중…</div>')
-        window.dispatchEvent(new CustomEvent('xauna-board', { detail: { exchange: true } }))
+        openStoryBoard({ exchange: true })
       }
     target.querySelector('.keyAction').onclick = async () => {
       if (checkout) {
@@ -184,12 +174,14 @@ export function visitPanel(panel, number, show, returning = false) {
           target.inert = true
           status.textContent = '한 줄을 남기고 있어요.'
           try {
-            await daily({
+            await requestStories('daily', {
               action: 'write',
               category: '하루 한 줄',
               body: input.value.trim(),
               keyNumber: number,
             })
+            // A closed or replaced panel no longer owns this visit.
+            if (!panel.open || !input.isConnected) return
           } catch (error) {
             target.inert = false
             status.textContent =

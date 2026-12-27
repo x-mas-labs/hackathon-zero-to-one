@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { openMailLink, optionalFonts, posePublisher, seatProximity } from '../../public/sauna/game-runtime.js'
+import { openMailLink, optionalFonts, posePublisher, seatProximity, reconnectSchedule } from '../../public/sauna/game-runtime.js'
 import { resilientStorage } from '../../public/sauna/safe-storage.js'
 import { restClock } from '../../public/sauna/rest.js'
 
@@ -106,4 +106,39 @@ it('opens an inbox link once and preserves unrelated query and fragment state', 
   openMailLink(loc, history, open)
   expect(loc.href).toBe('https://xauna.app/?x=1#hall')
   expect(open).toHaveBeenCalledOnce()
+})
+
+it('backs off across short handshakes and keeps just one pending reconnect', () => {
+  vi.useFakeTimers()
+  const connect = vi.fn()
+  const retry = reconnectSchedule(connect, () => 0.5)
+  const times: number[] = []
+  vi.setSystemTime(0)
+  connect.mockImplementation(() => {
+    times.push(Date.now())
+    retry.opened(Date.now())
+    retry.closed(Date.now())
+    retry.closed(Date.now())
+  })
+  retry.closed(0)
+  vi.advanceTimersByTime(60000)
+  expect(times).toEqual([2000, 6000, 14000, 30000, 55000])
+  expect(vi.getTimerCount()).toBe(1)
+})
+
+it('reconnects immediately after the network returns and resets only after a stable connection', () => {
+  vi.useFakeTimers()
+  const connect = vi.fn()
+  const retry = reconnectSchedule(connect, () => 0)
+  retry.closed(0)
+  retry.online()
+  retry.online()
+  expect(connect).toHaveBeenCalledTimes(1)
+  expect(vi.getTimerCount()).toBe(0)
+  retry.opened(1)
+  retry.closed(15001)
+  vi.advanceTimersByTime(1599)
+  expect(connect).toHaveBeenCalledTimes(1)
+  vi.advanceTimersByTime(1)
+  expect(connect).toHaveBeenCalledTimes(2)
 })

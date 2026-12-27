@@ -1,7 +1,9 @@
 import { clearVisitReadings } from './reading-storage.js'
 import { openStoryBoard, requestStories } from './stories.js'
 import { sessionStore } from './safe-storage.js'
-import { resetVisitChart, wristService } from './fortune.js'
+import { readDate } from './saju.js'
+import { birthClock } from './birth-clock.js'
+import { visitBirthday, resetVisitChart, wristService } from './fortune.js'
 import { rooms } from './catalog.js'
 import { welcome, visitorName } from './intro.js'
 import { openMatch } from './match.js'
@@ -138,6 +140,48 @@ function dailyList(target, back) {
   }
   load()
 }
+const extraReadings = new Map()
+export function registerWristReading(title, load) {
+  extraReadings.set(title, load)
+}
+
+async function openExtraReading(panel, show, number, title, load) {
+  show(title, '<div id="wristReading" role="region" aria-label="풀이"><p role="status">준비하고 있어요…</p></div>')
+  const root = panel.querySelector('#wristReading')
+  const events = new AbortController()
+  let unmount
+  function dispose() {
+    events.abort()
+    unmount?.()
+    root.replaceChildren()
+  }
+  function close() {
+    if (root.isConnected && panel.open) panel.close()
+    dispose()
+  }
+  function back() {
+    if (!root.isConnected || !panel.open) return
+    dispose()
+    visitPanel(panel, number, show)
+  }
+  const options = { signal: events.signal }
+  panel.addEventListener('close', dispose, options)
+  window.addEventListener('xauna-shelf-closed', close, options)
+  window.addEventListener('xauna-user-left', close, options)
+  try {
+    const { mount } = await load()
+    if (events.signal.aborted || !root.isConnected || !panel.open) return
+    unmount = mount(root, { back, visitBirthday, readDate, birthClock })
+  } catch {
+    if (events.signal.aborted || !root.isConnected || !panel.open) return
+    root.textContent = '풀이를 열지 못했어요. 연결을 확인해 주세요.'
+    const button = document.createElement('button')
+    button.textContent = '손목키로 돌아가기'
+    button.onclick = back
+    root.append(button)
+  }
+}
+
 export function visitPanel(panel, number, show, returning = false) {
   show('손목키', '<div id="visitPanel"></div>')
   const target = panel.querySelector('#visitPanel')
@@ -156,6 +200,12 @@ export function visitPanel(panel, number, show, returning = false) {
     if (!checkout)
       target.querySelector('#dailyEntry').onclick = () => dailyList(target, () => display(false))
     if (!checkout) {
+      for (const [title, load] of extraReadings) {
+        const button = document.createElement('button')
+        button.textContent = title
+        button.onclick = () => openExtraReading(panel, show, number, title, load)
+        target.querySelector('#futureEntry').before(button)
+      }
       for (const id of ['fortuneEntry', 'futureEntry'])
         target.querySelector('#' + id).onclick = () =>
           wristService(panel, show, visitorName() || '손님', id === 'futureEntry')

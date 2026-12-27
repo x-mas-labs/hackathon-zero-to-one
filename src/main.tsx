@@ -34,7 +34,13 @@ if (query.has('google') || query.has('code') || query.has('alertPayment')) {
   }
   const entry = '/sauna/main.js'
   // Dynamic import catches module resolution and top-level WebGL/check-in failures.
-  void import(/* @vite-ignore */ entry).catch(() => {
+  void import(/* @vite-ignore */ entry).then(({ registerWristReading }) => {
+    // Build-time gates keep disabled readings and their dependencies out of dist.
+    if (import.meta.env.VITE_XAUNA_JYOTISH === '1')
+      registerWristReading('인도 점성술', () => import('./readings/Jyotish'))
+    if (import.meta.env.VITE_XAUNA_TAROT === '1')
+      registerWristReading('연애 타로', () => import('./readings/Tarot'))
+  }).catch(() => {
     const load = document.getElementById('load') ?? document.createElement('main')
     load.id = 'load'
     load.hidden = false

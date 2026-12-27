@@ -2,6 +2,7 @@ import { openStoryBoard } from './stories.js'
 import { optionalFonts, posePublisher, openMailLink, reconnectSchedule } from './game-runtime.js'
 import { openMatch } from './match.js'
 import { localStore } from './safe-storage.js'
+export { registerWristReading } from './visit.js'
 import { checkIn, visitPanel, wrist } from './visit.js'
 import { chatAtDesk } from './intro.js'
 let hasWish = false,

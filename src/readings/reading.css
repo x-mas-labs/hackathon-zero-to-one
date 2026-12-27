@@ -1,0 +1,41 @@
+#panel:has(#wristReading) {
+  width:min(430px,94vw);background:#faf7ef;border:0;color:#39342c;
+  padding:18px clamp(16px,5vw,24px);font:500 16px/1.55 Desk,sans-serif;
+  letter-spacing:-.025em;word-break:keep-all;
+}
+#panel:has(#wristReading)>.row {margin:0 0 14px;border-bottom:1px dashed #d4bfa0;padding-bottom:12px}
+#panel:has(#wristReading) h2 {font:700 18px Desk,sans-serif;color:#7c4430}
+#panel:has(#wristReading) .host-icon {width:34px;height:33px}
+#panel:has(#wristReading) .close {background:none;color:#613729;box-shadow:none;border:none;width:36px;height:36px}
+#wristReading, #wristReading form {display:grid;gap:12px}
+#wristReading h3 {font:700 22px/1.3 Desk,sans-serif;letter-spacing:-.045em;outline:none;margin:0}
+#wristReading p {font:500 15px/1.55 Desk,sans-serif;color:#584939;margin:0}
+#wristReading small {display:flex;align-items:center;gap:5px;font:500 13px/1.45 Desk,sans-serif;color:#796251}
+#wristReading label {display:grid;gap:5px;font-size:15px}
+#wristReading input {display:block;min-width:0;width:100%;height:46px;border:1px solid #cebaa0;border-radius:8px;background:#fff;color:#35291e;font:500 16px Desk,sans-serif;user-select:text;padding:8px 12px;touch-action:auto}
+#wristReading [role=alert] {color:#a43722}
+#wristReading button {height:auto;min-height:44px;border-radius:8px;border:0;padding:10px 12px;background:#eee8d9;box-shadow:none;color:#594333;font:600 16px/1.35 Desk,sans-serif;backdrop-filter:none}
+#wristReading button:disabled {opacity:.52;cursor:default;transform:none}
+#wristReading button:focus-visible, #wristReading input:focus-visible {outline:3px solid #c05f30;outline-offset:2px}
+#wristReading button.go {background:#35493f;color:#fffdf5;min-height:48px}
+#wristReading button.return {background:transparent;text-decoration:underline;font-size:14px;text-underline-offset:4px}
+#wristReading .topic, #wristReading section {display:grid;text-align:left;gap:4px;background:#fffdf9;border:1px solid #e7d9bf;padding:12px 15px;border-radius:10px}
+#wristReading .topic {justify-content:start;font-size:14px;font-weight:500}
+#wristReading strong {font-weight:700;font-size:17px;color:#683921}
+#wristReading .tarotDeck {display:grid;grid-template-columns:repeat(6,1fr);gap:7px}
+#wristReading .tarotDeck button, #wristReading .fan span, #wristReading .face {
+  display:grid;place-items:center;padding:0;color:#ffe9ad;border-radius:8px;
+  background:linear-gradient(140deg,#557066,#2d493f);box-shadow:inset 0 0 0 3px #385649,inset 0 0 0 4px #d9c58d;
+  aspect-ratio:3/4;min-width:0;
+}
+#wristReading .tarotDeck img {width:64%;height:auto}
+#wristReading .tarotDeck button[aria-pressed=true] {background:#ffe6ac;color:#743e25;box-shadow:inset 0 0 0 2px #c57541;font-size:20px}
+#wristReading .turned {grid-template-columns:58px 1fr;align-items:start;gap:13px;padding:12px}
+#wristReading .face {width:58px;font-size:12px}
+#wristReading .fan, #wristReading .starlight {display:flex;align-items:center;justify-content:center}
+#wristReading .fan {padding:12px 0}
+#wristReading .fan span {width:62px;transform:rotate(-15deg)}
+#wristReading .fan span:nth-child(2) {background:#a55032;box-shadow:inset 0 0 0 3px #a55032,inset 0 0 0 4px #ffe2ac;transform:translateY(-8px);z-index:1;margin:0 -9px}
+#wristReading .fan span:last-child {transform:rotate(15deg)}
+#wristReading .starlight {gap:20px;color:#ffdc8c;padding:13px;border-radius:12px;background:#364c46}
+@media(max-width:360px) {#wristReading .tarotDeck {grid-template-columns:repeat(5,1fr)}}

@@ -54,6 +54,10 @@ function bindOwner(chart, api, owner) {
   })
   return true
 }
+// Never read a past visitor's shelf to prefill an optional reading.
+export function visitBirthday() {
+  return current && { date: isoDate(current.birth), time: current.time }
+}
 export function resetVisitChart() {
   releaseOwner?.()
   releaseOwner = chartOwner = undefined

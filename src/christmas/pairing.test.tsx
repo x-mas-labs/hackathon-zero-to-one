@@ -1,3 +1,4 @@
+import { Profiler } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Christmas } from './Christmas'
@@ -36,7 +37,7 @@ it('keeps letter recovery available without a schedule and offers no wish card',
   expect(screen.queryByText('소원 카드 만들기')).toBeNull()
 })
 
-it('rechecks during collection and requires a confirmed match and both choices before chat', async () => {
+it.each(['on commit', 'after display'])('rechecks %s and requires a confirmed match and both choices before chat', async timing => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   account(owner)
   const row = {
@@ -50,7 +51,17 @@ it('rechecks during collection and requires a confirmed match and both choices b
   rpc.mockImplementation(name => name === 'memory_config' ? { data: { ...schedule, state } }
     : name === 'memory_inbox_feed' ? { setHeader: () => ({data:{state:'unavailable'}}) }
     : { setHeader: () => ({ data: { room: 'room', ...rooms.shift() } }) })
-  render(<Christmas />)
+  const empty = '현재 매칭된 편지가 없어요.'
+  // Reconnect at the first commit of the refreshed inbox, before passive effects run.
+  // The other case exercises a normal browser event after the user sees the result.
+  let reconnected = false
+  function reconnect() {
+    if (timing === 'on commit' && !reconnected && screen.queryByText(empty)) {
+      reconnected = true
+      window.dispatchEvent(new Event('online'))
+    }
+  }
+  render(<Profiler id="inbox" onRender={reconnect}><Christmas /></Profiler>)
   await screen.findByText('김** · 이**')
   expect(screen.queryByText('소원 카드 만들기')).toBeNull()
   expect(screen.getByText('공용 링크 복사')).toBeEnabled()
@@ -59,14 +70,17 @@ it('rechecks during collection and requires a confirmed match and both choices b
   expect(screen.queryByText('현재 매칭된 편지가 없어요.')).toBeNull()
   expect(screen.queryByText(/990원/)).toBeNull()
   fireEvent.click(screen.getByText('매칭 다시 확인'))
-  expect(await screen.findByText('현재 매칭된 편지가 없어요.')).toBeVisible()
-  expect(screen.queryByText('대화 수락')).toBeNull()
-  fireEvent(window, new Event('online'))
+  if (timing === 'after display') {
+    expect(await screen.findByText(empty)).toBeVisible()
+    expect(screen.queryByText('대화 수락')).toBeNull()
+    fireEvent(window, new Event('online'))
+  }
   for (const text of ['연결 의사 선택하기', '대화 수락', '상태 확인하기']) {
     expect(screen.queryByText('익명 대화')).toBeNull()
     fireEvent.click(await screen.findByText(text))
   }
   await screen.findByText('익명 대화')
+  expect(rpc.mock.calls.filter(([name]) => name === 'memory_room')).toHaveLength(5)
   expect(rpc).toHaveBeenCalledWith('memory_room', expect.objectContaining({ action: 'accept', expected: 'room' }))
 })
 

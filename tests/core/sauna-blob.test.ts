@@ -11,6 +11,7 @@ vi.mock('@vercel/blob', async (load) => ({
 
 it('shares a pending list read, invalidates on refresh, and recomputes after a write conflict', async () => {
   vi.stubEnv('VERCEL', '1')
+  vi.stubEnv('XAUNA_POSTCARD_PAGES', '')
   try {
     const handle = postcards()
     const request = { op: 'list', key: 'a'.repeat(32), message: 'test', topic: 0, mood: 0, sticker: 0 }

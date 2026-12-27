@@ -18,15 +18,16 @@ import './sauna-board.css'
 type Client = { requestStories: StoryRequest }
 type Room = { room: number; name: string; hz: number }
 type Reply = { id: string; body: string; author: string; mine: boolean }
-type Post = Reply & {
+type Summary = Reply & {
   category: string
   title: string
   created: number
-  comments: Reply[]
+  commentCount: number
   up: number
   down: number
   vote: 'up' | 'down' | null
 }
+type Post = Omit<Summary, 'commentCount'> & { comments: Reply[] }
 const prompts = [
   '다시 만난다면, 어떤 말을 건넬래요?',
   '그 사람을 좋아하게 된 순간은 언제예요?',
@@ -79,7 +80,7 @@ function Shore({ room }: { room: number }) {
     </svg>
   )
 }
-const stamp = (p: Post) =>
+const stamp = (p: Summary | Post) =>
   new Date(p.created).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
 
 function Board({ room, name, hz, requestStories }: Room & Client) {
@@ -88,17 +89,33 @@ function Board({ room, name, hz, requestStories }: Room & Client) {
   const [page, turn] = useState(0)
   const [screen, open] = useState('list')
   const [topic, choose] = useState('자유게시판')
-  const { rows: posts, busy, error, warn, message: notice, notify: announce, load: update } =
-    useStories<Post>(room, requestStories, (next, action) => {
-      if (action === 'report') announce('신고를 접수하고 내 화면에서 숨겼어요.')
-      if (action === 'write' && next.length) {
-        select(topic)
-        sort(false)
-        turn(0)
-        go(next[0].id)
-      } else if (current && !next.some(p => p.id === current.id)) go('list')
-    })
-  const current = posts.find((p) => p.id === screen)
+  const [current, setCurrent] = useState<Post | null>(null)
+  const selected = screen === 'write' || screen === 'list' || screen === 'exchange' ? undefined : screen
+  const {
+    rows: posts, busy, writing, error, warn, message: notice, notify: announce, load: update, cancelRead,
+  } = useStories<Summary, Post>(room, requestStories, (next, action, detail, requested) => {
+    if (action === 'report') announce('신고를 접수하고 내 화면에서 숨겼어요.')
+    if (action === 'write') {
+      select(topic)
+      sort(false)
+      turn(0)
+    } else if (!requested) {
+      if (action === 'remove' || action === 'report') go('list')
+      return
+    }
+    if (
+      !detail ||
+      (requested && detail.id !== requested) ||
+      !Array.isArray(detail.comments) ||
+      !next.some(row => row.id === detail.id)
+    ) {
+      go('list')
+      announce('이 글은 더 이상 볼 수 없어요.')
+      return
+    }
+    setCurrent(detail)
+    open(detail.id)
+  })
   const list = posts.filter(
     (p) => filter === '전체' || filter === p.category || (filter === '내 글' && p.mine),
   )
@@ -106,7 +123,9 @@ function Board({ room, name, hz, requestStories }: Room & Client) {
   const pages = Math.max(1, Math.ceil(list.length / size))
   const index = Math.min(page, pages - 1)
   function go(next: string) {
+    if (selected) cancelRead()
     warn('')
+    setCurrent(null)
     open(next)
   }
   function write(category: string) {
@@ -127,18 +146,16 @@ function Board({ room, name, hz, requestStories }: Room & Client) {
             )
           )
             return
-          void update({
-            action: item.mine ? 'remove' : 'report',
-            id: screen,
-            ...(item.id === screen ? {} : { commentId: item.id }),
-          })
+          const action = item.mine ? 'remove' : 'report'
+          if (item.id === screen) void update({ action, id: screen })
+          else void update({ action, id: screen, commentId: item.id }, screen)
         }}
       >
         {item.mine ? '삭제' : '신고'}
       </button>
     )
   }
-  function meta(p: Post) {
+  function meta(p: Summary | Post) {
     return (
       <div className="postMeta">
         <b>{p.category}</b>
@@ -147,7 +164,7 @@ function Board({ room, name, hz, requestStories }: Room & Client) {
           <ThumbsUp aria-label="추천" size={14} />
           {p.up} <ThumbsDown aria-label="비추천" size={14} />
           {p.down} <MessageCircle aria-label="댓글" size={14} />
-          {p.comments.length}
+          {'comments' in p ? p.comments.length : p.commentCount}
         </span>
       </div>
     )
@@ -159,7 +176,7 @@ function Board({ room, name, hz, requestStories }: Room & Client) {
       <header className="journalHead">
         <Shore room={room} />
         {screen !== 'list' && (
-          <button aria-label="목록으로" disabled={busy} onClick={() => go('list')}>
+          <button aria-label="목록으로" disabled={writing} onClick={() => go('list')}>
             <ArrowLeft size={20} />
           </button>
         )}
@@ -170,13 +187,14 @@ function Board({ room, name, hz, requestStories }: Room & Client) {
           {screen === 'write' ? (review ? '후기 남기기' : '자유글 쓰기') : '게시판'}
         </h2>
         {screen !== 'write' && (
-          <button aria-label="새로고침" disabled={busy} onClick={() => update()}>
+          <button aria-label="새로고침" disabled={busy} onClick={() => update(undefined, selected)}>
             <RefreshCw size={17} />
           </button>
         )}
       </header>
       {notice && <p role="status">{notice}</p>}
       {error && <div role="alert">{error}</div>}
+      {selected && busy && !current && <p role="status">글을 불러오고 있어요…</p>}
       {screen === 'list' && (
         <>
           <nav>
@@ -210,7 +228,14 @@ function Board({ room, name, hz, requestStories }: Room & Client) {
           </nav>
           <section key={filter + index + popular} className="planks" aria-label="게시글 목록">
             {list.slice(index * size, index * size + size).map((p) => (
-              <button key={p.id} className="plank" onClick={() => go(p.id)}>
+              <button
+                key={p.id}
+                className="plank"
+                onClick={() => {
+                  go(p.id)
+                  void update(undefined, p.id)
+                }}
+              >
                 <strong>{p.title}</strong>
                 <span>{p.body}</span>
                 {meta(p)}
@@ -285,7 +310,7 @@ function Board({ room, name, hz, requestStories }: Room & Client) {
         >
           <nav>
             {topics.slice(1, 3).map((t) => (
-              <button key={t} type="button" aria-pressed={topic === t} onClick={() => choose(t)}>
+              <button key={t} type="button" disabled={busy} aria-pressed={topic === t} onClick={() => choose(t)}>
                 {t}
               </button>
             ))}
@@ -324,7 +349,7 @@ function Board({ room, name, hz, requestStories }: Room & Client) {
                   key={v}
                   disabled={busy}
                   aria-pressed={current.vote === v}
-                  onClick={() => update({ action: v, id: screen })}
+                  onClick={() => update({ action: v, id: screen }, screen)}
                 >
                   {i ? <ThumbsDown size={16} /> : <ThumbsUp size={16} />}
                   {i ? '비추천' : '추천'} {current[v]}
@@ -350,11 +375,10 @@ function Board({ room, name, hz, requestStories }: Room & Client) {
               e.preventDefault()
               const f = e.currentTarget
               if (
-                await update({
-                  id: screen,
-                  action: 'comment',
-                  body: String(new FormData(f).get('body')),
-                })
+                await update(
+                  { id: screen, action: 'comment', body: String(new FormData(f).get('body')) },
+                  screen,
+                )
               ) {
                 f.reset()
                 const article = f.previousElementSibling

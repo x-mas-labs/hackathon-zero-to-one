@@ -9,7 +9,11 @@ export function openStoryBoard(detail) {
   window.dispatchEvent(new CustomEvent('xauna-board', { detail: { ...detail, requestStories } }))
 }
 
-export async function requestStories(room, payload, signal) {
+export async function requestStories(room, payload, signal, detailId) {
+  const summary = Number.isInteger(room) && room >= 0 && room <= 7
+  const path = summary
+    ? '/api/stories?view=summary' + (detailId ? '&detail=' + encodeURIComponent(detailId) : '')
+    : '/api/stories'
   let key = localStore.getItem(boardKey)
   if (!valid.test(key)) {
     key = crypto.randomUUID()
@@ -22,7 +26,7 @@ export async function requestStories(room, payload, signal) {
   const timer = setTimeout(abort, 12000)
   let response, data
   try {
-    response = await fetch('/api/stories', {
+    response = await fetch(path, {
       method: payload ? 'POST' : 'GET',
       signal: controller.signal,
       headers: {
@@ -43,5 +47,21 @@ export async function requestStories(room, payload, signal) {
     signal?.removeEventListener('abort', abort)
   }
   if (!response.ok || !Array.isArray(data?.stories)) throw Error(data?.error || '다시 시도해 주세요.')
-  return data.stories
+  if (!summary) return data.stories
+  if (!Array.isArray(data.stories[0]?.comments)) return data
+
+  // Older servers ignore the query and return complete posts, newest first.
+  // Never recover a detail explicitly hidden by a newer server.
+  const detail = Object.hasOwn(data, 'detail')
+    ? data.detail
+    : payload?.action === 'write'
+      ? data.stories[0]
+      : data.stories.find(row => row.id === detailId)
+  const stories = data.stories.map(({ comments, ...row }) => ({
+    ...row,
+    // Each code point spans at most two UTF-16 units.
+    body: Array.from(row.body.slice(0, 160)).slice(0, 80).join(''),
+    commentCount: comments?.length ?? row.commentCount,
+  }))
+  return { stories, detail }
 }

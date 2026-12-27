@@ -4,10 +4,7 @@ import { openMatch } from './match.js'
 import { localStore } from './safe-storage.js'
 import { checkIn, visitPanel, wrist } from './visit.js'
 import { chatAtDesk } from './intro.js'
-let constrainCamera
-let lookedAt = -Infinity
-let path = [],
-  hasWish = false,
+let hasWish = false,
   released = 0
 let shore,
   watching = false
@@ -30,7 +27,6 @@ veil.id = 'saunaHeat'
 veil.setAttribute('aria-hidden', 'true')
 for (let i = 0; i < 4; i++) veil.append(document.createElement('i'))
 world.after(veil)
-let heat, guests
 scene.background = new T.Color(0x45231a)
 function resize() {
   renderer.setPixelRatio(Math.min(1.6, devicePixelRatio))
@@ -70,20 +66,19 @@ const keyNumber = await checkIn(renderer, () => {
 $('load').hidden = false
 await fontsReady
 const {
-  iceSlide,
+  createMovement, walkable, createRoomView, createSceneFrame,
   rooftop,
   bathRooms,
-  roomReactions, sipSeconds,
-  heatCycle,
+  sipSeconds,
   shimmer,
   crowd,
-  cameraBounds, chaseCamera, insideActor,
+  chaseCamera,
   shop,
   restClock,
   soundtrack, masterLevel,
   themes,
   eggSeconds, shareBeats,
-  snackFriends, stageSnack,
+  snackFriends,
   eggGame,
   crush,
   wayfinding,
@@ -119,20 +114,13 @@ function changeLook(next) {
 const me = avatar(scene, shirt, towel, look),
   pos = me.position
 let eatingEgg = false
-let reactions,
-  snackStart = -Infinity,
+let snackStart = -Infinity,
   snackFacing = 0,
   snackFocus = 0
 let area,
   id = -1,
-  yaw = 0,
-  pitch = 0.16,
-  sit = false,
   solo = false,
   target,
-  keys = {},
-  jx = 0,
-  jz = 0,
   pourEnd = 0,
   toastTimer,
   master,
@@ -294,7 +282,7 @@ const chat = createChat({
   notify,
   stop() {
     reset()
-    path = []
+    nav.path = []
   },
   send(packet) {
     if (ws.readyState !== WebSocket.OPEN) return false
@@ -343,9 +331,9 @@ function sitBath() {
   const { x, z, angle } = area.place
   pos.set(x, 0, z)
   me.rotation.y = angle + Math.PI
-  standingYaw = yaw = angle
-  standingPitch = pitch = 0.18
-  sit = true
+  standingYaw = nav.yaw = angle
+  standingPitch = nav.pitch = 0.18
+  nav.sit = true
 }
 // Decorative, room-specific Celsius reading (frequency / 10), not a heat simulation.
 function addRoomThermometer(area, roomId) {
@@ -431,12 +419,29 @@ function addRoomThermometer(area, roomId) {
   ball(gauge, 0, 0, 0.112, 0.028, 0.028, 0.017, brass)
 }
 
+function allowed(x, z) {
+  return walkable(area, id, !!themes[id], x, z)
+}
+
+const nav = createMovement({
+  me, panel, allowed, chase, nudge,
+  onWalk() {
+    if (nav.sit) act()
+    pourEnd = 0
+    drinkSound.pause()
+  },
+})
+const roomView = createRoomView({ camera, me, chase, nav, seatHeight, hubZ, stick, reducedMotion })
+const stage = createSceneFrame({
+  camera, scene, renderer, me, others, chat, panel, hemi, sun, veil, refract, reducedMotion,
+})
+
 function clearGuests() {
   for (const actor of others.values()) dispose(actor)
   others.clear()
 }
 function go(n, returning = false) {
-  glideX = glideZ = 0
+  nav.glideX = nav.glideZ = 0
   friends.clear()
   if (id === 10 && n !== 10) {
     if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'bath', op: 'leave' }))
@@ -445,11 +450,11 @@ function go(n, returning = false) {
   document.body.classList.toggle('rooftop', n === 10)
   clearGuests()
   const from = id
-  arrivalYaw = null
+  nav.arrivalYaw = null
   const entrance = n === -1
   if (entrance) n = 9
   panel.close()
-  reactions?.clear()
+  stage.leave()
   snackStart = -Infinity
   snackFocus = 0
   if (area) {
@@ -460,16 +465,15 @@ function go(n, returning = false) {
   rest.enter(id)
   lastText = null
   chat.enter(solo ? -2 : n, bath)
-  sit = false
+  nav.sit = false
   pourEnd = 0
   drinkSound.pause()
   target = null
   action.innerHTML = ''
-  cinematic = overview = 0
   $('wish').textContent = ''
   $('toast').textContent = ''
   watching = false
-  path = []
+  nav.path = []
   hasWish = false
   released = false
   document.body.classList.remove('clean')
@@ -485,21 +489,8 @@ function go(n, returning = false) {
             ? crush(scene, solo)
             : build(scene, n, solo)
   if (n !== 0 && rooms[n]) addRoomThermometer(area, n)
-  reactions = roomReactions(id, me)
-  if (area.breathe && !reducedMotion.matches) area.breathe(me, area.actors)
-  heat = rooms[n] ? heatCycle() : null
-  guests = []
-  if (heat)
-    area.root.traverse((o) => {
-      if (o.sweat) guests.push(o)
-    })
-  me.sweat(0, 0, true)
-  veil.hidden = !heat
-  veil.classList.remove('seated')
-  hemi.color.set(0xfff0da)
-  sun.color.set(0xffead2)
-  if (!heat) refract(camera, null, true)
-  constrainCamera = cameraBounds(n, area)
+  stage.enter(id, area)
+  roomView.enter(id, area)
   hemi.intensity =
     coolRooms[n] || n === 8 || n === 10 ? 1.07 : (themes[n]?.light ?? (n === 1 ? 1.3 : n === 0 ? 1.26 : 1.78))
   sun.intensity =
@@ -534,9 +525,9 @@ function go(n, returning = false) {
     pos.set(x, 0, z)
   }
   me.rotation.y = Math.PI
-  yaw = entrance && returning && entrances[from] ? (Math.sign(pos.x) * Math.PI) / 2 : 0
-  if (entrance && returning && entrances[from]) me.rotation.y = yaw + Math.PI
-  pitch = entrance
+  nav.yaw = entrance && returning && entrances[from] ? (Math.sign(pos.x) * Math.PI) / 2 : 0
+  if (entrance && returning && entrances[from]) me.rotation.y = nav.yaw + Math.PI
+  nav.pitch = entrance
     ? 0.148
     : n === 1 || themes[n]
       ? innerWidth < innerHeight
@@ -664,21 +655,20 @@ function navigation(walking) {
       }
       if (inLobby || hallFromPostcards || id === 1) return walkTo(x, z)
       panel.close()
-      if (sit) act()
-      arrivalYaw = null
-      if (id === 8 || id === 9) arrivalYaw = z > 3 ? Math.PI : 0
-      if (id === 9 && Math.abs(x) > 3) arrivalYaw = -Math.sign(x) * 1.14
-      path = route(pos, { x, z }, allowed)
-      yaw = Math.atan2(pos.x - x, pos.z - z)
-      pitch = 0.19
+      if (nav.sit) act()
+      nav.arrivalYaw = null
+      if (id === 8 || id === 9) nav.arrivalYaw = z > 3 ? Math.PI : 0
+      if (id === 9 && Math.abs(x) > 3) nav.arrivalYaw = -Math.sign(x) * 1.14
+      nav.path = route(pos, { x, z }, allowed)
+      nav.yaw = Math.atan2(pos.x - x, pos.z - z)
+      nav.pitch = 0.19
     },
   })
 }
-let arrivalYaw
 function walkTo(x, z) {
   panel.close()
-  if (sit) act()
-  path = []
+  if (nav.sit) act()
+  nav.path = []
   if (id === 1) {
     // Approach the narrow window opening along its centre, clearing the stove on the left.
     const points = []
@@ -706,7 +696,7 @@ function walkTo(x, z) {
           k--
         }
         start = steps[k]
-        path.push(start)
+        nav.path.push(start)
         j = k + 1
       }
     }
@@ -718,17 +708,11 @@ function walkTo(x, z) {
         clear = false
         break
       }
-    path = clear ? [{ x, z }] : route(pos, { x, z }, allowed)
-    arrivalYaw = Math.abs(x) > 4 && z > 6 ? (-Math.sign(x) * Math.PI) / 2 : z > 25 ? Math.PI : 0
+    nav.path = clear ? [{ x, z }] : route(pos, { x, z }, allowed)
+    nav.arrivalYaw = Math.abs(x) > 4 && z > 6 ? (-Math.sign(x) * Math.PI) / 2 : z > 25 ? Math.PI : 0
   }
-  faceRoute(1)
-  pitch = 0.16
-}
-function faceRoute(blend) {
-  const next = id === 1 ? path[0] : path[Math.min(12, path.length - 1)]
-  if (!next || Math.hypot(pos.x - next.x, pos.z - next.z) < 0.42) return
-  const delta = Math.atan2(pos.x - next.x, pos.z - next.z) - yaw
-  yaw += Math.atan2(Math.sin(delta), Math.cos(delta)) * blend
+  nav.faceRoute(id, 1)
+  nav.pitch = 0.16
 }
 $('where').onclick = map
 function fitting(store) {
@@ -790,8 +774,8 @@ function pour() {
     const radius = id === 1 || themes[id] || (id === 0 && pos.z > -0.5) ? 1.91 : 1.44
     pos.set(radius * Math.sin(a), 0, radius * Math.cos(a) - 1)
     me.rotation.y = a + Math.PI - (id === 0 || id === 1 || themes[id] ? 0.92 : 0)
-    yaw = a
-    pitch = 0.21
+    nav.yaw = a
+    nav.pitch = 0.21
     if (id === 0) {
       hasWish = true
       released = false
@@ -814,9 +798,9 @@ function startSnack(egg) {
   eatingEgg = egg
   snackStart = performance.now()
   snackFacing = me.rotation.y
-  if (inLobby && arrivalYaw != null) {
-    yaw = arrivalYaw
-    arrivalYaw = null
+  if (inLobby && nav.arrivalYaw != null) {
+    nav.yaw = nav.arrivalYaw
+    nav.arrivalYaw = null
   }
 }
 function drinkAlone() {
@@ -827,17 +811,17 @@ function drinkAlone() {
 }
 function act() {
   if (friends.busy() || panel.open) return
-  path = []
-  if (sit) {
-    sit = false
+  nav.path = []
+  if (nav.sit) {
+    nav.sit = false
     if (id === 10) {
       pos.set(area.place.x * 1.51, 0, area.place.z * 1.51)
-      yaw = area.place.angle
-      pitch = 0.25
+      nav.yaw = area.place.angle
+      nav.pitch = 0.25
       return
     }
-    yaw = standingYaw
-    pitch = standingPitch
+    nav.yaw = standingYaw
+    nav.pitch = standingPitch
     if (watching) {
       watching = false
       if (id === 9) pos.set(pos.x, 0, -2.18)
@@ -868,23 +852,23 @@ function act() {
     if (hasWish) {
       released = performance.now() + 18000
       hasWish = false
-      yaw = -0.29
-      pitch = 0.105
+      nav.yaw = -0.29
+      nav.pitch = 0.105
     }
     if (quiet) notify('소리를 켜면 풍경 소리도 들려요')
     shore?.ring()
     return
   }
   if (v === 'sit' || v === 'night' || v === 'soak' || v === 'sea' || v === 'sunset') {
-    standingYaw = yaw
-    standingPitch = pitch
-    sit = true
+    standingYaw = nav.yaw
+    standingPitch = nav.pitch
+    nav.sit = true
     watching = v === 'sunset' || v === 'sea' || v === 'night'
     if (v === 'soak') {
       me.rotation.y = Math.PI
       pos.set(x, 0, -10.12)
-      yaw = 0
-      pitch = 0.18
+      nav.yaw = 0
+      nav.pitch = 0.18
       return
     }
     if (watching) {
@@ -892,8 +876,8 @@ function act() {
       if (v === 'sea') pos.set(x, 0, -3.12)
       else if (id === 8) pos.set(0, 0, -4.2)
       else pos.set(0, 0, -6.55)
-      yaw = 0
-      pitch = id === 8 ? -0.034 : 0
+      nav.yaw = 0
+      nav.pitch = id === 8 ? -0.034 : 0
       return
     }
     // Aim side seats toward the view while keeping each seat anchor fixed.
@@ -906,8 +890,8 @@ function act() {
     me.rotation.y = angle + inward
     const depth = id === 0 ? 0.51 : id === 9 ? 0.43 : 0.41
     pos.set(x - Math.sin(angle) * depth, 0, z - Math.cos(angle) * depth)
-    yaw = me.rotation.y + Math.PI
-    pitch = 0
+    nav.yaw = me.rotation.y + Math.PI
+    nav.pitch = 0
   } else if (v === 'egg') {
     if (performance.now() - snackStart < (eatingEgg ? eggSeconds : sipSeconds) * 1000) return
     eggGame(panel, show, (level) => {
@@ -951,8 +935,8 @@ function act() {
 action.onclick = act
 $('benchMail').onclick = letters.read
 function reset() {
-  keys = {}
-  jx = jz = 0
+  nav.keys = {}
+  nav.jx = nav.jz = 0
   stick.firstElementChild.style.transform = 'none'
 }
 window.onblur = reset
@@ -968,7 +952,7 @@ window.onkeydown = (e) => {
     document.body.classList.toggle('clean')
     return
   }
-  keys[e.code] = true
+  nav.keys[e.code] = true
   if (e.code === 'KeyE' || e.code === 'Space') {
     e.preventDefault()
     act()
@@ -977,7 +961,7 @@ window.onkeydown = (e) => {
   if (e.code === 'KeyG') plan()
   if (e.code === 'Escape' && id !== -1) end()
 }
-window.onkeyup = (e) => (keys[e.code] = false)
+window.onkeyup = (e) => (nav.keys[e.code] = false)
 stick.onpointerdown = (e) => {
   stick.setPointerCapture(e.pointerId)
   joystick(e)
@@ -987,10 +971,10 @@ function joystick(e) {
     x = e.clientX - r.left - r.width / 2,
     z = e.clientY - r.top - r.height / 2,
     l = Math.max(r.width * 0.31, Math.hypot(x, z))
-  jx = x / l
-  jz = z / l
+  nav.jx = x / l
+  nav.jz = z / l
   stick.firstElementChild.style.transform =
-    'translate(' + jx * r.width * 0.24 + 'px,' + jz * r.width * 0.24 + 'px)'
+    'translate(' + nav.jx * r.width * 0.24 + 'px,' + nav.jz * r.width * 0.24 + 'px)'
 }
 stick.onpointermove = (e) => {
   if (stick.hasPointerCapture(e.pointerId)) joystick(e)
@@ -1005,7 +989,7 @@ world.onpointerdown = (e) => {
   py = e.clientY
 }
 world.onpointerup = (e) => {
-  if (!tapOrigin || !inLobby || sit || panel.open) return
+  if (!tapOrigin || !inLobby || nav.sit || panel.open) return
   tapOrigin = null
   const ray = new T.Raycaster()
   ray.setFromCamera(
@@ -1019,12 +1003,12 @@ world.onpointermove = (e) => {
   if (!world.hasPointerCapture(e.pointerId)) return
   if (tapOrigin && Math.hypot(e.clientX - tapOrigin.x, e.clientY - tapOrigin.y) > 7)
     tapOrigin = null
-  lookedAt = performance.now()
-  yaw -= (e.clientX - px) * 0.006
-  pitch = T.MathUtils.clamp(
-    pitch + (e.clientY - py) * 0.003,
-    sit ? -0.95 : 0.045,
-    sit ? 1.15 : 0.72,
+  nav.lookedAt = performance.now()
+  nav.yaw -= (e.clientX - px) * 0.006
+  nav.pitch = T.MathUtils.clamp(
+    nav.pitch + (e.clientY - py) * 0.003,
+    nav.sit ? -0.95 : 0.045,
+    nav.sit ? 1.15 : 0.72,
   )
   px = e.clientX
   py = e.clientY
@@ -1040,6 +1024,7 @@ function connect() {
     clearGuests()
     friends.clear()
     chat.disconnect()
+    letters.disconnect()
     if (id === 10) {
       go(-1)
       notify('연결이 끊겨 고민방에서 나왔어요.')
@@ -1048,7 +1033,7 @@ function connect() {
   ws.onmessage = (e) => {
     const packet = JSON.parse(e.data)
     if (packet.type) {
-      if (packet.type === 'egg' || packet.type === 'cheers') friends.receive(packet, (id !== 9 && id !== 8) || solo || sit || performance.now() - snackStart < (eatingEgg ? eggSeconds : sipSeconds) * 1000)
+      if (packet.type === 'egg' || packet.type === 'cheers') friends.receive(packet, (id !== 9 && id !== 8) || solo || nav.sit || performance.now() - snackStart < (eatingEgg ? eggSeconds : sipSeconds) * 1000)
       else if (['postcard', 'refreshCards'].includes(packet.type)) letters.receive(packet)
       else if (packet.type === 'bath' && packet.kicked) {
         if (id === 10) {
@@ -1070,6 +1055,7 @@ function connect() {
     }
     if (!o) {
       o = avatar(scene)
+      o.networkId = k
       others.set(k, o)
       o.position.set(a[1], 0, a[2])
     }
@@ -1081,110 +1067,21 @@ function connect() {
   }
 }
 connect()
-function allowed(x, z) {
-  return (
-    Math.abs(x) < area.w - 0.33 &&
-    z < area.d - 0.79 &&
-    z > -(area.north ?? area.d) + 0.33 &&
-    (id !== 0 || z < 4.24) &&
-    (id !== 9 || (z > -3.67 && z < 25.98 && (z > 4.36 || Math.abs(x) < 5.65))) &&
-    !area.obstacles.some(
-      ([a, b, c, d]) => x > a - 0.21 && x < b + 0.21 && z > c - 0.21 && z < d + 0.21,
-    ) &&
-    (id === 10
-      ? Math.hypot(x, z) > 2.84
-      : id === 9
-        ? Math.hypot(x, z + 0.43) > 1.39
-        : id === -1 ||
-          !!coolRooms[id] ||
-          Math.hypot(x, z + 1) > (id === 8 ? 1.48 : id === 1 || themes[id] ? 1.35 : 1.14))
-  )
-}
-let glideX = 0, glideZ = 0
-let overview = 0,
-  cinematic = 0,
-  previous = 0,
-  lastText = ''
-function frame(now) {
-  const elapsed = Math.min(0.25, (now - previous) / 1000)
-  let dt = Math.min(0.05, elapsed),
-    t = now / 1000
-  previous = now
-  let x = jx + !!(keys.KeyD || keys.ArrowRight) - !!(keys.KeyA || keys.ArrowLeft),
-    z = jz + !!(keys.KeyS || keys.ArrowDown) - !!(keys.KeyW || keys.ArrowUp)
-  let stepLimit = Infinity
-  if (x || z || panel.open) {
-    path = []
-    arrivalYaw = null
-  }
-  if (path.length) {
-    if (id === 9 || id === 8 || id === 1) faceRoute(1 - Math.exp(-dt * 4))
-    let p = path[0],
-      dx = p.x - pos.x,
-      dz = p.z - pos.z,
-      d = Math.hypot(dx, dz)
-    if (d < 0.065) {
-      path.shift()
-      if ((id === 9 || id === 8) && !path.length && arrivalYaw != null) {
-        yaw = arrivalYaw
-        pitch = 0.12
-        me.rotation.y = yaw + Math.PI
-        arrivalYaw = null
-      }
-      if (id === 1 && !path.length) {
-        yaw = 0
-        me.rotation.y = Math.PI
-        pitch = pos.z < -7 ? 0.16 : 0.159
-      }
-    }
-    if (d > 0.015) {
-      stepLimit = d
-      let a = Math.atan2(dx, dz) - yaw
-      x = Math.sin(a)
-      z = Math.cos(a)
-    }
-  }
-  if (id === 12 && !path.length && !panel.open && !sit) {
-    ;[glideX, glideZ] = iceSlide(glideX, glideZ, x, z, yaw, dt)
-    x = glideX * Math.cos(yaw) - glideZ * Math.sin(yaw)
-    z = glideX * Math.sin(yaw) + glideZ * Math.cos(yaw)
-  } else glideX = glideZ = 0
-  let speed = Math.hypot(x, z),
-    pouring = now < pourEnd
-  if (speed > 0.05 && !panel.open) {
-    if (sit) act()
-    pourEnd = 0
-    drinkSound.pause()
-    let a = yaw + Math.atan2(x, z),
-      step = Math.min(stepLimit, dt * (id === 12 ? 3.9 : 3.2) * Math.min(1, speed))
-    let nx = pos.x + Math.sin(a) * step,
-      nz = pos.z + Math.cos(a) * step
-    if (path.length && !allowed(nx, pos.z) && !allowed(pos.x, nz)) path = []
-    if (allowed(nx, pos.z)) pos.x = nx
-    if (allowed(pos.x, nz)) pos.z = nz
-    me.rotation.y +=
-      Math.atan2(Math.sin(a - me.rotation.y), Math.cos(a - me.rotation.y)) * (1 - Math.exp(-dt * 11))
-  }
-  // Routes steer the view themselves, and a manual look wins for a second after the drag.
-  yaw += chase.update(pos, yaw, dt, !path.length && now - lookedAt > 1000, sit)
-  if (!sit && !pouring && !path.length) {
-    const push = nudge(pos, [...area.actors, ...others.values()], dt)
-    const { x: fromX, z: fromZ } = pos
-    if (push.x && allowed(pos.x + push.x, pos.z)) pos.x += push.x
-    if (push.z && allowed(pos.x, pos.z + push.z)) pos.z += push.z
-    chase.shift(pos.x - fromX, pos.z - fromZ)
-  }
-  if (id === 9 && pos.z > 4.18 !== inLobby) updateLocation()
+const snack = { pair: null, drink: 0, eggTime: 0 }
+const cheerBeats = [[1.04, 1460], [1.07, 2180], [2.34, 420], [2.89, 420]]
+const soloBeats = [1.09, 2.33, 3.14]
+const pourPoint = new T.Vector3()
+function animateVisitor(now, t, elapsed, speed) {
   const duration = eatingEgg ? eggSeconds : sipSeconds
   let elapsedSnack = Math.max(0, (now - snackStart) / 1000)
-  if (speed > 0.05 || sit || panel.open || elapsedSnack >= duration) {
+  if (speed > 0.05 || nav.sit || panel.open || elapsedSnack >= duration) {
     snackStart = -Infinity
     elapsedSnack = 0
   }
-  const pair = friends.frame(now, speed > 0.05 || sit)
+  const pair = friends.frame(now, speed > 0.05 || nav.sit)
   const eggTime = pair?.type === 'egg' ? pair.time : eatingEgg ? elapsedSnack : 0
   if (pair?.type === 'cheers' && !quiet && ctx && !reducedMotion.matches) {
-    for (const [beat, hz] of [[1.04, 1460], [1.07, 2180], [2.34, 420], [2.89, 420]]) {
+    for (const [beat, hz] of cheerBeats) {
       if (pair.time < beat || pair.time - elapsed >= beat) continue
       const tone = ctx.createOscillator(), gain = ctx.createGain(), at = ctx.currentTime
       tone.frequency.setValueAtTime(hz, at)
@@ -1199,7 +1096,7 @@ function frame(now) {
   const drink = eatingEgg ? 0 : elapsedSnack
   // Trigger short shell and bite sounds only while the gesture is still active.
   if (eggTime && !quiet && ctx) {
-    for (const beat of pair ? shareBeats : [1.09, 2.33, 3.14]) {
+    for (const beat of pair ? shareBeats : soloBeats) {
       if (eggTime < beat || eggTime - elapsed >= beat) continue
       const osc = ctx.createOscillator(), gain = ctx.createGain(), at = ctx.currentTime
       osc.type = beat < 2 ? 'triangle' : 'sine'
@@ -1215,28 +1112,35 @@ function frame(now) {
   const focusTarget = elapsedSnack ? T.MathUtils.smoothstep(elapsedSnack, 0, .66) * (1 - T.MathUtils.smoothstep(elapsedSnack, duration - .85, duration - .06)) : 0
   snackFocus = reducedMotion.matches ? 0 : T.MathUtils.damp(snackFocus, focusTarget, 13, elapsed)
   if (elapsedSnack && !reducedMotion.matches) {
-    const angle = yaw + (eatingEgg ? -0.19 : 0.27) - snackFacing
+    const angle = nav.yaw + (eatingEgg ? -0.19 : 0.27) - snackFacing
     const turn =
       T.MathUtils.smoothstep(elapsedSnack, 0, 0.57) * (1 - T.MathUtils.smoothstep(elapsedSnack, duration - .64, duration - .02))
     me.rotation.y = snackFacing + Math.atan2(Math.sin(angle), Math.cos(angle)) * turn
   }
-  me.pose(t, Math.min(1, speed), sit, now < pourEnd - 2250, seatHeight(pos.x, pos.z))
+  me.pose(t, Math.min(1, speed), nav.sit, now < pourEnd - 2250, seatHeight(pos.x, pos.z))
   ladle.visible = stream.visible = now < pourEnd - 2250
   if (stream.visible) {
     me.hand.rotation.x = -2.01 + 0.08 * Math.sin((pourEnd - now) * 0.003)
-    ladle.position.copy(me.hand.localToWorld(new T.Vector3(0, -0.345, 0)))
+    ladle.position.copy(me.hand.localToWorld(pourPoint.set(0, -0.345, 0)))
     ladle.rotation.set(-0.59, Math.atan2(-ladle.position.x, -1 - ladle.position.z), 0, 'YXZ')
     cup.rotation.x = 1.61 + 0.12 * Math.sin(t * 4)
-    let v = cup.localToWorld(new T.Vector3(0, 0.078, 0.14))
-    stream.children.forEach((q, j) => {
-      let f = (j / stream.children.length + t * 2) % 1
+    const v = cup.localToWorld(pourPoint.set(0, 0.078, 0.14))
+    for (let j = 0; j < stream.children.length; j++) {
+      const q = stream.children[j]
+      const f = (j / stream.children.length + t * 2) % 1
       q.position.copy(v)
       q.position.x *= 1 - 0.74 * f
       q.position.x += Math.sin(j * 13 + t * 21) * f * f * 0.023
       q.position.z += (-1 - v.z) * 0.74 * f
       q.position.y += (1.13 - v.y) * f * f + 0.05 * Math.sin(Math.PI * f)
-    })
+    }
   }
+  snack.pair = pair
+  snack.drink = drink
+  snack.eggTime = eggTime
+}
+
+function updateHud(now, t, pouring) {
   if (!pouring) $('wish').textContent = ''
   let nearest = null,
     dist = Infinity
@@ -1248,12 +1152,12 @@ function frame(now) {
     }
   }
   target = nearest
-  let txt = sit
+  let txt = nav.sit
     ? '일어나기'
     : target?.label || (id === 0 || id === 8 || id === 9 ? '안내도' : '지도')
   if (id === 0 && target?.target === 'bell' && hasWish) txt = '등불 띄우기'
   if (txt !== action.textContent)
-    action.innerHTML = icon(sit ? 'footprints' : target?.icon || 'map') + txt
+    action.innerHTML = icon(nav.sit ? 'footprints' : target?.icon || 'map') + txt
   rest.tick()
   let info =
     id === -1
@@ -1263,9 +1167,9 @@ function frame(now) {
       : solo
         ? '혼자 쉬기'
         : '함께 쉬기'
-  if (id === 0 && sit) info = watching ? '바다 벤치' : ''
-  if (id === 0 && !sit) {
-    let hint = path.length
+  if (id === 0 && nav.sit) info = watching ? '바다 벤치' : ''
+  if (id === 0 && !nav.sit) {
+    let hint = nav.path.length
       ? '이동 중'
       : now < pourEnd
         ? '639 Hz'
@@ -1281,16 +1185,16 @@ function frame(now) {
     info = hint
   }
   if (id === 9 && inLobby)
-    info = path.length
+    info = nav.path.length
       ? '이동 중'
       : target?.target >= 0 && rooms[target.target]
         ? rooms[target.target][1] + ' Hz'
         : coolRooms[target?.target]?.[1] || ''
-  else if (id === 9) info = watching ? '바다 벤치' : path.length ? '이동 중' : ''
+  else if (id === 9) info = watching ? '바다 벤치' : nav.path.length ? '이동 중' : ''
   if (themes[id]) info = ''
   if (id === 10) info = ''
-  if (id === 8) info = path.length ? '이동 중' : ''
-  if (id === 1) info = path.length ? '이동 중' : pos.z < -6.8 ? '족욕탕' : ''
+  if (id === 8) info = nav.path.length ? '이동 중' : ''
+  if (id === 1) info = nav.path.length ? '이동 중' : pos.z < -6.8 ? '족욕탕' : ''
   $('benchMail').hidden = !(id === 9 && watching)
   if (lastText !== info) {
     $('bottom').classList.toggle('clockOnly', !info && !!rooms[id])
@@ -1298,17 +1202,21 @@ function frame(now) {
     if (rooms[id]) $('bottom').append(rest.button)
     lastText = info
   }
-  publishPose(ws, now, () =>
-    solo
-      ? [-2, 0, 0, 0, 0, 0, 0, 0]
-      : [id, pos.x, pos.z, me.rotation.y, shirt, towel, +sit, +pouring, ...rest.equipped, look,
-          ...(eggTime && !pair ? [0, eggTime] : drink ? [drink] : [])],
-  )
-  for (let [k, o] of others) {
-    let [n, xx, zz, r, , , s, p] = o.data
+}
+
+function syncVisitors(now, t, dt, pouring) {
+  publishPose(ws, now, () => {
+    if (solo) return [-2, 0, 0, 0, 0, 0, 0, 0]
+    const values = [id, pos.x, pos.z, me.rotation.y, shirt, towel, +nav.sit, +pouring, ...rest.equipped, look]
+    if (snack.eggTime && !snack.pair) values.push(0, snack.eggTime)
+    else if (snack.drink) values.push(snack.drink)
+    return values
+  })
+  for (const o of others.values()) {
+    const [n, xx, zz, r, , , s, p] = o.data
     if (solo || id !== n || now - o.last > 4000) {
       dispose(o)
-      others.delete(k)
+      others.delete(o.networkId)
       continue
     }
     const dest = guestTarget.set(xx, 0, zz)
@@ -1317,158 +1225,10 @@ function frame(now) {
     o.rotation.y = r
     pouring ||= !!p
   }
+  return pouring
+}
 
-  const centre = inLobby && Math.hypot(pos.x, pos.z - hubZ) < 1.55
-  const survey =
-    centre &&
-    !sit &&
-    !path.length &&
-    speed < 0.05 &&
-    Math.cos(yaw) > 0.998 &&
-    pitch < 0.21 &&
-    innerWidth / innerHeight > 1.24
-  overview += ((survey ? 1 : 0) - overview) * (1 - Math.exp(-dt * 5))
-  if (stick.hidden !== sit) stick.hidden = sit
-  let view = yaw
-  if (sit) {
-    // Keep the eye point stable while the seated head idles and the player looks around.
-    camera.position.set(
-      pos.x + 0.22 * Math.sin(me.rotation.y),
-      seatHeight(pos.x, pos.z) + 0.85,
-      pos.z + 0.22 * Math.cos(me.rotation.y),
-    )
-  } else {
-    let portrait = innerWidth < innerHeight
-    let distance = portrait ? 3.15 : 3.74
-    cinematic += ((now < pourEnd ? 1 : 0) - cinematic) * (1 - Math.exp(-dt * 7))
-    if (coolRooms[id] && portrait) distance += 1.06
-    if (id === 10) distance += 1.4
-    if (id === 8) distance += portrait ? 1.46 : 0.72
-    if (id === 9)
-      distance += T.MathUtils.lerp(
-        portrait ? 1.26 : 2.13,
-        portrait ? 1.74 : 0.7,
-        T.MathUtils.smoothstep(pos.z, 3, 8),
-      )
-    if (inLobby)
-      distance +=
-        (portrait ? 2.4 : 2.65) *
-        T.MathUtils.smoothstep(pos.z, 17, 22.5) *
-        Math.max(0, Math.cos(yaw)) ** 4
-    if (inLobby)
-      distance += 1.6 * T.MathUtils.smoothstep(Math.abs(pos.x), 3.5, 6) * Math.abs(Math.sin(yaw))
-    if (id === 1 || themes[id]) {
-      distance += portrait ? 1.64 + cinematic * 1.1 : 0.52
-      if (id === 1) distance -= (portrait ? 1.93 : 1.59) * T.MathUtils.smoothstep(-pos.z, 7, 9.1)
-    }
-    if (id === 0) {
-      // Keep the ladle, stones and towel in frame as the camera arcs on phones.
-      distance += (portrait ? 0.46 : 0.44) + cinematic * (portrait ? 1.68 : 0.45)
-    }
-    view = yaw + cinematic * (id === 1 || themes[id] ? 1.24 : id === 0 ? 1.55 : 1.14)
-    let offset =
-      id === -1
-        ? 0
-        : (portrait
-            ? id === 0
-              ? 0.4
-              : 0.5
-            : id === 1 || themes[id] || id === 0 || id === 9
-              ? 1.26
-              : 1.01) *
-          (1 - cinematic)
-    if (coolRooms[id] && portrait) offset = 0.46
-    if (id === 11) offset *= -1
-    if (id === 10) offset = portrait ? 0.74 : 1.8
-    if (id === 8) offset = portrait ? 0.67 : 1.49
-    if (id === 9) offset *= 1 - 0.72 * T.MathUtils.smoothstep(pos.z, 3, 8)
-    if (inLobby) offset = (portrait ? 0.35 : 0.84) * (1 - T.MathUtils.smoothstep(pos.z, 18, 22.5))
-    if (id === 1 || themes[id])
-      offset =
-        (portrait ? (themes[id] ? 0.67 : 0.56) : 1.76) *
-        (1 - cinematic) *
-        (1 - 0.57 * T.MathUtils.smoothstep(-pos.z, 7, 9.1))
-    if (id === 0 && pos.z < -4) offset *= 0.86
-    if (snackFocus > .001) {
-      distance = T.MathUtils.lerp(distance, portrait ? 2.25 : 2.96, snackFocus)
-      offset *= 1 - snackFocus
-    }
-    let focus = cinematic * (rooms[id] && portrait ? 0.96 : 1.16)
-    let fx = chase.focus.x + offset * Math.cos(yaw) - focus * Math.sin(yaw),
-      fz = chase.focus.z - offset * Math.sin(yaw) - focus * Math.cos(yaw)
-    camera.position.set(
-      fx + distance * Math.sin(view),
-      1.08 + distance * Math.tan(pitch + 0.076) + (id === 0 ? 0.21 : 0),
-      fz + distance * Math.cos(view),
-    )
-  }
-  let angle = pitch
-  if (inLobby && overview > 0.001 && !sit) {
-    camera.position.x *= 1 - overview
-    camera.position.y = T.MathUtils.lerp(camera.position.y, 4.19, overview)
-    camera.position.z = T.MathUtils.lerp(camera.position.z, 25.95, overview)
-    angle = T.MathUtils.lerp(pitch, 0.158, overview)
-  }
-  const sharedView = !sit && (!!coolRooms[id] || id === 10 || id === 8 || (id === 9 && !inLobby))
-  const portraitFov = sharedView
-    ? 79
-    : rooms[id] && !sit
-      ? (themes[id] ? 81 : 72) + 5 * cinematic
-      : 68
-  const fov =
-    (innerWidth < innerHeight
-      ? portraitFov
-      : sharedView || (themes[id] && !sit)
-        ? 57
-        : id === 0 && !sit
-          ? 55
-          : 51) + (sit ? 0 : 14 * overview)
-  if (Math.abs(camera.fov - fov) > 0.01) {
-    camera.fov = fov
-    camera.updateProjectionMatrix()
-  }
-  me.visible = constrainCamera(camera.position, pos, dt, sit)
-  camera.rotation.set(-angle, view, 0, 'YXZ')
-
-  camera.userData.seated = sit
-  camera.userData.watching = watching
-  camera.userData.x = pos.x
-  camera.userData.z = pos.z
-  camera.userData.still = reducedMotion.matches
-  if (heat) {
-    const still = camera.userData.still
-    const resting = sit && !watching
-    const state = heat(id, pos.x, pos.z, pouring, elapsed, resting, still)
-    const glow = state.radiant * (id === 6 ? 0.6 : 1)
-    hemi.color.setRGB(1 + 0.16 * glow, 0.87 - 0.12 * glow, 0.7 - 0.22 * glow)
-    sun.color.setRGB(1 + 0.13 * glow, 0.823 - 0.09 * glow, 0.644 - 0.16 * glow)
-    const glowLevel = glow.toFixed(2)
-    if (veil.style.getPropertyValue('--radiant') !== glowLevel)
-      veil.style.setProperty('--radiant', glowLevel)
-    refract(camera, state, still)
-    me.sweat(t, state.skin, still)
-    for (const guest of guests) {
-      guest.heatLevel = 0.63 + 0.25 * state.steam
-      guest.sweat(t + (guest.id % 17), guest.heatLevel, still)
-    }
-    for (const guest of others.values()) {
-      guest.heat ??= heatCycle()
-      const other = guest.heat(id, guest.position.x, guest.position.z, pouring, elapsed)
-      guest.heatLevel = other.skin
-      guest.sweat(t + (guest.id % 17), other.skin, still)
-    }
-    veil.style.opacity = state.warmth.toFixed(2)
-    veil.classList.toggle('seated', resting && state.indoor > 0)
-    camera.userData.heat = state
-  }
-  for (let f of area.updates) f(t, pouring, view, camera)
-  const restorePair = pair && stageSnack(pair, camera, area.actors.find(o => o.snackHost), reducedMotion.matches, id)
-  if (pair) me.visible = true
-  reactions.update(
-    t, view, reducedMotion.matches,
-    [me, ...(heat ? guests : area.actors), ...others.values()],
-    drink, heat ? camera.userData.heat.skin : 0, pair ? 0 : eggTime, pair,
-  )
+function mixShore(t) {
   if ((id === 0 || id === 9 || id === 1) && shore && !quiet) {
     let mix =
       id === 9
@@ -1481,37 +1241,47 @@ function frame(now) {
     shore.move(t, 0.12 + 0.88 * mix)
     track?.shore(mix)
   }
-  for (let actor of [...area.actors, ...others.values()])
-    actor.visible = !insideActor(camera.position, actor.position)
-  if (panel.open && panel.classList.contains('closet')) {
-    updateShop?.()
-    viewer.render(renderer, t)
-  } else {
-    if (others.size) {
-      camera.updateMatrixWorld()
-      const pixelScale = world.height * camera.projectionMatrix.elements[5]
-      for (const actor of others.values()) actor.updateDetail(camera.matrixWorldInverse.elements, pixelScale)
-    }
-    renderer.render(scene, camera)
-    chat.project(camera, me, others)
+}
+
+let previous = 0, lastText = ''
+function frame(now) {
+  const elapsed = Math.min(0.25, (now - previous) / 1000)
+  const dt = Math.min(0.05, elapsed)
+  const t = now / 1000
+  previous = now
+
+  // Locomotion uses the prior sample. A guest pouring affects the room's
+  // heat and animation this frame, but must not be sent as our own action.
+  const pouring = now < pourEnd
+  const speed = nav.step(id, now, dt, pouring, stage.bystanders)
+  if (id === 9 && (pos.z > 4.18) !== inLobby) updateLocation()
+  animateVisitor(now, t, elapsed, speed)
+  updateHud(now, t, pouring)
+  const roomPouring = syncVisitors(now, t, dt, pouring)
+  const view = roomView.update(dt, speed, inLobby, watching, now < pourEnd, snackFocus)
+  const restorePair = stage.animate(t, elapsed, view, roomPouring, snack)
+  try {
+    mixShore(t)
+    stage.draw(t, viewer, updateShop)
+  } finally {
+    restorePair?.()
   }
-  restorePair?.()
   requestAnimationFrame(frame)
 }
 function openRoom() {
   if (location.hash === '#hall') {
     go(-1)
     pos.set(0, 0, hubZ)
-    if (camera.aspect > 1.24) overview = 1
+    if (camera.aspect > 1.24) roomView.showOverview()
     return
   }
   if (location.hash === '#egg' || location.hash === '#cheers') {
     go(-1)
     const counter = stops.find((stop) => stop.title === (location.hash === '#cheers' ? '식혜' : '계란까기'))
     pos.set(counter.x, 0, counter.z)
-    yaw = -Math.PI / 2
+    nav.yaw = -Math.PI / 2
     me.rotation.y = Math.PI / 2
-    pitch = 0.16
+    nav.pitch = 0.16
     return
   }
   const index = location.hash === '#hinoki' ? 11 : location.hash === '#ice' ? 12 : rooms.findIndex(([, hz]) => '#' + hz === location.hash)

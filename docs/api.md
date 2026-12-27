@@ -24,6 +24,8 @@
 | report | 수신한 메시지의 ref를 보낸다. 수신 후 5분, 연결별 최근 120건 안에서만 가능하다. 이전 방 원문은 퇴실 시 지운다. 접수한 신고 증거에는 7일 만료를 설정한다. |
 | postcard | 정수 request와 32자리 소문자 16진수 key. list는 before·filter로 최대 20건. publish는 topic·mood 0~4, sticker 0~5, message 1~280자. delete·report는 id. 쓰기는 9번 공간에서만 가능하고 응답에 request가 돌아온다. |
 
+[엽서 요청 처리](../public/sauna/postcard-requests.js) · 목록은 12초, 변경은 30초 후 대기를 끝낸다. 연결이 끊어지면 대기 중인 요청을 정리한다. 쓰기 결과가 불명확하면 자동 재전송하지 않고 엽서함에서 먼저 확인한다. 새 소식은 300ms 동안 모으고 이전 페이지를 보거나 읽는 중이면 갱신 버튼을 표시한다. [서버 저장 전환](review-postcards-3.md)은 통신 규격을 유지한다.
+
 ```json
 {"type":"chat","channel":"room","room":11,"text":"편백방에서 쉬어요"}
 ```
@@ -52,6 +54,7 @@
 [GET·POST /api/stories](../api/stories.ts) · [작성 규칙](../api/stories.ts)
 
 - x-story-key는 브라우저별 UUID다. x-sauna-room은 0~7, daily, exchange 중 하나다. 생략 시 기존 마을 게시판을 사용한다. GET은 목록, POST는 변경 후 목록을 `{stories:[...]}`로 반환한다.
+- 0~7번 방의 GET·POST에 `?view=summary`를 붙이면 목록의 body는 최대 80 유니코드 코드 포인트로 줄이고 comments 대신 사용자에게 보이는 commentCount를 준다. `&detail=<UUID>`를 붙이면 같은 응답의 detail에 해당 글의 전체 본문과 보이는 댓글을 싣는다. 숨김·만료·삭제 시 null, 잘못된 UUID는 쓰기 전에 400을 반환한다. 새 글 작성 성공 시 자동으로 새 글의 detail을 준다. 쿼리 생략 시 기존 전체 응답을 유지하고 daily·exchange에는 요약을 적용하지 않는다.
 - 방 게시판 작성 예시는 `{"action":"write","category":"후기","title":"잠깐 쉬었어요","body":"따뜻했어요"}`. 카테고리는 자유게시판 또는 후기, 제목 40자·본문 3,000자 이내다. comment는 id와 body 160자 이내, up·down은 id, remove·report는 id와 선택 commentId를 쓴다.
 - daily는 하루 한 줄과 세 자리 문자열 keyNumber가 필요하다. exchange는 한 줄 고민에 타인 한 명만 답할 수 있다. 두 모드 모두 본문 한 줄 80자 이내다. daily에서는 댓글을 받지 않는다.
 - POST는 JSON 12,288바이트 이내다. 400 입력, 403 작성 권한, 404 대상, 405 메서드, 409 충돌·정원, 413 크기, 415 형식, 429 제한을 구분한다. 충돌 시 먼저 목록을 갱신한다.

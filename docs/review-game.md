@@ -35,3 +35,5 @@
 ## 회귀 확인
 
 `npm test -- tests/core/sauna-runtime.test.ts tests/core/entrypoint.test.ts tests/core/reading-storage.test.ts tests/core/visit.test.ts` 41건, 린트 통과. 별도 브라우저 시험에서 WebGL 비활성·모듈 차단 시 재시도 버튼, 폰트 차단 시 입장, 저장소 차단 및 용량 초과 시 안내와 입장, 메일 링크의 보관함 열기와 꾸미기·온기 상점 진입을 확인했다.
+
+기본 모션으로 Playwright의 실제 포인터 클릭도 확인했다. 폰트 요청을 2초 지연시켜 카운터가 준비되기 전에 건너뛰는 경우와 카운터 표시 후 건너뛰는 경우 모두 손목키가 표시됐다. 저장 용량 초과에서도 안내와 입장이 동작했다. 소프트웨어 렌더링과 메인 스레드 부하에 따라 클릭 완료가 표시 시점보다 수 초 늦는 경우가 있어 실기기 반응성 검증은 별도로 필요하다.

@@ -43,3 +43,16 @@ XAUNA_BENCH=1 npm test -- --disableConsoleIntercept scripts/future-db.test.mjs -
 ```sh
 npm test -- scripts/future-db.test.mjs scripts/insight-db.test.mjs tests/core/sauna-insight-ui.test.ts tests/supabase/sauna-insight.test.ts tests/supabase/xauna-schema.test.ts tests/supabase/xauna-matching.test.ts
 ```
+
+## 최초 리뷰 데이터로 재측정
+
+별도 조건으로 최초 리뷰와 동일하게 31쌍 각각에 한글 100자짜리 메시지 100줄을 넣었다. 추가 추천은 없다. `node scripts/measure-future.mjs`로 같은 PGlite 데이터에서 구버전 계약과 새 계약을 차례로 호출했다.
+
+| 호출 | 표시 인원 | 대화 줄 수 | UTF-8 JSON |
+|---|---:|---:|---:|
+| 구버전 load | 30 | 3,000 | 977,466 B |
+| 새 load | 30 | 0 | 5,632 B |
+| 다음 matches | 1 | 0 | 416 B |
+| 마지막 상대 chat | 1 | 10 | 3,263 B |
+
+첫 목록은 약 99.4% 줄었다. 31번째 상대도 열리고 대화 총 100줄을 유지한 채 최근 10줄을 표시한다. 자동 생성한 UUID 순서에 따라 첫 페이지에 들어가는 닉네임 길이가 달라지므로 실행마다 바이트 수가 조금 달라질 수 있다. 앞의 99줄 시험은 신규 추천이 함께 남는지를 검증한 별도 조건이다.

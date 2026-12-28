@@ -71,3 +71,13 @@ it('exposes nothing by default and ignores a late lazy import after the visitor 
   visitPanel(dialog, '123', show, true)
   expect(dialog.textContent).not.toContain('연애 타로')
 })
+
+it('maps each major arcana number to its own original print and Korean caption', async () => {
+  const { illustrations } = await import('../../src/readings/tarot-art')
+  expect(illustrations).toHaveLength(arcana.length)
+  expect(new Set(illustrations.map(art => art.caption)).size).toBe(22)
+  for (const [index, art] of illustrations.entries()) {
+    expect(art.url).toContain('/rws1909/' + String(index).padStart(2, '0') + '.jpg')
+    expect(art.caption).toMatch(/[가-힣]/)
+  }
+})

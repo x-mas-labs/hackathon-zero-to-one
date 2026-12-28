@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 272" width="160" height="272">
+  <defs>
+    <radialGradient id="felt" cy=".44" r=".75">
+      <stop stop-color="#33645a"/><stop offset="1" stop-color="#112f30"/>
+    </radialGradient>
+    <linearGradient id="foil" x2=".65" y2="1">
+      <stop stop-color="#d19758"/><stop offset=".32" stop-color="#fff0b4"/>
+      <stop offset=".64" stop-color="#dbad6b"/><stop offset="1" stop-color="#f8da90"/>
+    </linearGradient>
+    <path id="spark" d="M0-12Q1-1 8 0Q1 1 0 12Q-1 1-8 0Q-1-1 0-12" fill="#ffe097" stroke="none"/>
+    <g id="bough">
+      <path d="M19 100Q26 52 67 37M21 72Q11 37 39 29Q54 24 50 36Q47 42 40 38M19 41Q24 24 42 20" fill="none"/>
+      <path d="M26 75Q23 60 28 52Q34 59 26 75M32 65Q43 57 51 61Q48 68 32 65M37 57Q37 44 45 43Q45 50 37 57M46 49Q55 43 60 51Q53 54 46 49" stroke="none"/>
+      <circle cx="20" cy="20" r="3" stroke="none"/>
+      <use href="#spark" x="51" y="82"/>
+    </g>
+    <g id="edge">
+      <use href="#bough"/><use href="#bough" transform="translate(160 0) scale(-1 1)"/>
+      <path d="M61 15L80 25L99 15M68 19L80 11L92 19" fill="none"/>
+      <path d="M96 45A17 17 0 1 1 67 37A16 16 0 0 0 96 45" stroke="none"/>
+      <use href="#spark" transform="translate(84 40) scale(.7)"/>
+      <circle cx="80" cy="69" r="2.5" stroke="none"/>
+    </g>
+  </defs>
+  <rect x="1.5" y="1.5" width="157" height="269" rx="12" fill="url(#felt)" stroke="url(#foil)" stroke-width="3"/>
+  <g stroke="url(#foil)" stroke-width="2" fill="url(#foil)">
+    <rect x="9" y="9" width="142" height="254" rx="7" fill="none"/>
+    <use href="#edge"/><use href="#edge" transform="rotate(180 80 136)"/>
+    <path d="M80 74Q99 98 141 136Q99 174 80 198Q61 174 19 136Q61 98 80 74Z" fill="#19423e"/>
+    <circle cx="80" cy="136" r="49" fill="#153837"/>
+    <circle cx="80" cy="136" r="44" stroke-dasharray="1 5" stroke-linecap="round" fill="none"/>
+    <circle cx="80" cy="136" r="38" fill="#376057"/>
+    <use href="#spark" x="20" y="136"/><use href="#spark" x="140" y="136"/>
+  </g>
+</svg>

@@ -1,6 +1,6 @@
 // A villager-style conversation box: one line at a time, with the answer controls under it.
-// The attendant's mouth follows this flag.
-export const voice = { speaking: false }
+// The attendant's mouth follows speaking. The page may set babble(letter) to give the voice a sound.
+export const voice = { speaking: false, babble: undefined }
 // Thrown out of a pending line when the visitor skips the conversation or closes it.
 export class Left extends Error {}
 
@@ -108,6 +108,7 @@ export function conversation(root, { speaker = '양머리', skip } = {}) {
       shown++
       spoken.textContent = letters.slice(0, shown).join('')
       rest.textContent = letters.slice(shown).join('')
+      voice.babble?.(letters[shown - 1])
       if (shown >= letters.length) finish()
     }, pace)
   }

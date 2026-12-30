@@ -15,6 +15,8 @@ let lookedAt = -Infinity
 import { shop } from './shop.js'
 import { restClock } from './rest.js'
 import { soundtrack, masterLevel } from './music.js'
+import { babble } from './babble.js'
+import { voice } from './talk.js'
 import { themes } from './themes.js'
 import { eggSeconds, shareBeats } from './eggSnack.js'
 import { snackFriends, stageSnack } from './snackPair.js'
@@ -94,6 +96,9 @@ function unlockSound() {
   }).catch(() => {}) // Keep the gesture listeners until playback is allowed.
 }
 if (!quiet) for (const event of gestures) window.addEventListener(event, unlockSound, true)
+voice.babble = (letter) => {
+  if (!quiet && ctx) babble(ctx, letter, (localStorage.songVolume ?? $('songVolume').value) / 100)
+}
 const keyNumber = await checkIn(renderer)
 const keyButton = document.createElement('button')
 keyButton.id = 'visitKey'

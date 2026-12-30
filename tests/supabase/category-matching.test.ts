@@ -61,12 +61,14 @@ it('preserves v1 letters and chats while new matches use categories and a two-mo
     const before = (await db.query(oldRows)).rows
     expect(before).toHaveLength(3)
     await db.exec(await readFile(folder + '/' + category, 'utf8'))
+    await db.exec(await readFile(folder + '/20261231000000_xauna_reunion.sql', 'utf8'))
     expect((await db.query(oldRows)).rows).toEqual(before)
     expect((await db.query("select memory_config() #> '{questions,placeTypes}' ? 'introduction' as enabled")).rows)
       .toEqual([{ enabled: true }])
 
     await db.exec('delete from auth.users; delete from memory_schedule;')
     await db.exec(await readFile('supabase/checks/memory.sql', 'utf8'))
+    await db.exec(await readFile('supabase/checks/reunion.sql', 'utf8'))
     await db.exec(await readFile('supabase/checks/place_vectors.sql', 'utf8'))
   } finally {
     await db.close()

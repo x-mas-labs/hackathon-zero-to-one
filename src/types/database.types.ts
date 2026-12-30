@@ -59,6 +59,10 @@ export type Database = {
         Returns: ProfileGender | null
       }
       memory_config: { Args: Record<PropertyKey, never>; Returns: Json }
+      xauna_reunion: {
+        Args: { answers: Json; adult: boolean; processing: boolean; reconnect: boolean }
+        Returns: undefined
+      }
       seal_memory: {
         Args: { answers: Json; adult: boolean; processing: boolean; reconnect: boolean }
         Returns: undefined

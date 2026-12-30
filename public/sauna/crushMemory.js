@@ -20,26 +20,32 @@ async function askPlace(talk, placeType, searchPlaces) {
   return talk.ask(npc('crushMemory.askPlace.1'), {
     fields: `<label>${places[placeType]} 이름<input name="place" list="crushPlaces" maxlength="60" placeholder="예: 달빛 카페 시청점"></label><datalist id="crushPlaces"></datalist><small>목록에 나오면 골라 주세요. 지점이 있으면 지점까지 적어요. 베타 기간이라 가상 정보만 적어 주세요.</small>`,
     prepare(form) {
-      const { place } = form.elements
-      const list = form.querySelector('datalist')
-      // Suggestions only help two people write the same name. Any name is accepted.
-      place.oninput = async () => {
-        const text = place.value.trim()
-        const found = await searchPlaces(placeType, text).catch(() => [])
-        if (text !== place.value.trim()) return
-        list.replaceChildren(...found.map(({ value, detail }) => new Option(detail ?? '', value)))
-      }
+      suggestPlaces(form, () => placeType, searchPlaces)
     },
-    read(form) {
-      // Characters nobody can see are left out, as the server does.
-      const seen = form.elements.place.value.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '')
-      const value = seen.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim()
-      if (value.length > 60) return { error: npc('crushMemory.askPlace.2') }
-      return value ? { value } : { error: npc('crushMemory.askPlace.3') }
-    },
+    read: readPlace,
   })
 }
 
+function suggestPlaces(form, selected, searchPlaces) {
+  const { place } = form.elements
+  const list = form.querySelector('datalist')
+  // Suggestions only help two people write the same name. Any name is accepted.
+  place.oninput = async () => {
+    const text = place.value.trim()
+    const placeType = selected()
+    const found = await searchPlaces(placeType, text).catch(() => [])
+    if (placeType !== selected() || text !== place.value.trim()) return
+    list.replaceChildren(...found.map(({ value, detail }) => new Option(detail ?? '', value)))
+  }
+}
+
+function readPlace(form) {
+  // Characters nobody can see are left out, as the server does.
+  const seen = form.elements.place.value.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+  const value = seen.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim()
+  if (value.length > 60) return { error: npc('crushMemory.askPlace.2') }
+  return value ? { value } : { error: npc('crushMemory.askPlace.3') }
+}
 // The same rule as ages_fit() on the server, with today in Korea.
 function ageProblem({ self, peer }) {
   if (!self || !peer) return
@@ -75,7 +81,7 @@ const summary = ({ placeType, place, selfBirth, peerBirth }, until) =>
     ['만나는 곳', `${places[placeType]} · ${place}`],
     ['내 생일', birthText(selfBirth)],
     ['그 사람 생일', birthText(peerBirth)],
-    ['맡기는 기간', `시즌이 끝나는 ${until}까지`],
+    ...(until ? [['맡기는 기간', `시즌이 끝나는 ${until}까지`]] : []),
   ])
 
 const consent = (until, signedIn) => `<div class="talkTerms">
@@ -166,4 +172,36 @@ export async function keepCrush(talk, load = loadMatch, known = {}) {
       line = error.message || npc('crushMemory.keepCrush.17')
     }
   }
+}
+
+export async function crushEntry(talk, self, searchPlaces, until, draft) {
+  const answers = await talk.ask(npc('crushMemory.entry.1'), {
+    fields: `<small>내 생일은 사주에 적은 ${birthText(self)}이에요. 가상 정보만 적어 주세요.</small>
+      ${birthField('peer', '그 사람 생년월일')}
+      <label>만나는 곳<select name="placeType"><option value="">선택</option>
+      ${Object.entries(places).map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></label>
+      <label>장소 이름<input name="place" list="crushPlaces" maxlength="60" placeholder="예: 달빛 카페 시청점"></label>
+      <datalist id="crushPlaces"></datalist>`,
+    draft,
+    submit: '마음 확인하기',
+    options: [[null, '다시 선택하기']],
+    prepare(form) {
+      const category = form.elements.placeType
+      if (searchPlaces) suggestPlaces(form, () => category.value, searchPlaces)
+      category.onchange = () => form.querySelector('datalist').replaceChildren()
+    },
+    read(form) {
+      const birth = readDate(form.elements.peer.value)
+      if (!birth) return { error: '그 사람의 양력 생일을 여덟 자리로 적어 주세요.' }
+      const peer = isoDate(birth)
+      const error = ageProblem({ self, peer })
+      if (error) return { error }
+      const placeType = form.elements.placeType.value
+      if (!placeType) return { error: '만나는 곳을 골라 주세요.' }
+      const place = readPlace(form)
+      if (place.error) return place
+      return { value: { kind: 'crush', selfBirth: self, peerBirth: peer, placeType, place: place.value } }
+    },
+  })
+  if (answers) return { answers, card: summary(answers, until), consent }
 }

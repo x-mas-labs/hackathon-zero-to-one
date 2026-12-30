@@ -1,18 +1,17 @@
 import { designs } from './accessories.js'
-import { rooms, coolRooms } from './catalog.js'
+import { rooms } from './catalog.js'
 import { colors } from './costumes.js'
 import { Vector3 } from '/sauna/three.js'
 
-export function createChat({ openBaths, members, icon, send, stop, notify, outfit, wear }) {
+export function createChat({ room, icon, send, stop, notify, outfit, wear }) {
   const el = document.createElement('section')
   el.id = 'chat'
   el.innerHTML = `<button id="talk" title="전체 채팅" aria-label="전체 채팅" aria-expanded="false">${icon('message-circle')}<span>전체 채팅</span><small></small><b hidden></b></button>
  <aside aria-label="전체 채팅" hidden>
  <header><img class="host-icon" src="/sauna/mascot.svg" alt=""><div><strong>전체 채팅</strong><small></small></div>
- <button id="bathMembers" aria-label="참여자 · 방장 관리" title="참여자 · 방장 관리" hidden>${icon('users-round')}</button>
  <button id="silence"  aria-label="말풍선 끄기">${icon('bell')}</button>
  <button id="fold" aria-label="채팅 닫기">${icon('x')}</button></header>
- <nav aria-label="대화 범위"><button data-channel="room"></button><button data-channel="global">전체 채팅</button><button id="chatRoof">옥상 고민방</button></nav>
+ <nav aria-label="대화 범위"><button data-channel="room"></button><button data-channel="global">전체 채팅</button></nav>
  <div id="messages" role="log" aria-live="polite"></div>
  <div id="attachment" hidden></div>
  <form><button type="button" id="share" title="내 착장 첨부" aria-label="내 착장 첨부">${icon('shirt')}</button><input aria-label="채팅 메시지" placeholder="모두에게 한마디" maxlength="120" autocomplete="off" enterkeyhint="send"><button type="submit" aria-label="보내기">${icon('send-horizontal')}</button></form>
@@ -27,23 +26,16 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
     field = find('input'),
     form = find('form'),
     mute = find('#silence')
-  let room = -2,
-    count = 0,
+  let count = 0,
     muted = false,
     composing = false,
     alias = ''
   const stream = () => ({ lines: [], unread: 0, text: '', look: null })
   const streams = { room: stream(), global: stream() }
   let channel = 'global',
-    localCount = 0,
-    bath = null
+    localCount = 0
   const tabs = el.querySelectorAll('[data-channel]')
-  const place = (n) =>
-    rooms[n]
-      ? rooms[n][0] + ' 싸우나'
-      : coolRooms[n]?.[0] ||
-        { 8: '휴게실', 9: '로비 · 엽서', 10: bath?.title || bath?.topic }[n] ||
-        '로비'
+  const place = (n) => rooms[n][0] + ' 찜질방'
   const bubbles = new Map()
   const attachment = find('#attachment')
   let draft = null
@@ -65,7 +57,7 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
       if (preview) return attach(null)
       const complete = wear(shirt, towel, accessories)
       close()
-      notify(complete ? '착장을 바꿨어요' : '미보유 장식은 온기 상점에서 만나요')
+      notify(complete ? '착장을 바꿨어요' : '가지고 있는 장식만 적용했어요')
     }
     return button
   }
@@ -90,23 +82,15 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
     const local = channel === 'room'
     const total = local ? localCount : count
     const title = local ? place(room) : '전체 채팅'
-    const label = room === 10 ? '옥상 고민방' : local ? title + ' 채팅' : title
+    const label = local ? title + ' 채팅' : title
     toggle.title = label
     toggle.setAttribute('aria-label', label)
     toggle.querySelector('span').textContent = label
     toggle.querySelector('small').textContent = total ? total + '명' : '연결 중'
     box.setAttribute('aria-label', label)
     find('header strong').textContent = title
-    find('header small').textContent = total
-      ? alias +
-        ' · ' +
-        (room === 10
-          ? bath.topic + ' · ' + bath.number + '호 · ' + total + ' / 8명'
-          : '나 포함 ' + total + '명')
-      : '연결 중…'
-    find('#bathMembers').hidden = room !== 10
-    find('nav').hidden = room === 10
-    tabs[0].textContent = rooms[room] ? '이 싸우나' : '이 공간'
+    find('header small').textContent = total ? alias + ' · 나 포함 ' + total + '명' : '연결 중…'
+    tabs[0].textContent = '이 방 채팅'
     tabs.forEach((b) => {
       b.setAttribute('aria-pressed', b.dataset.channel === channel)
       const n = streams[b.dataset.channel].unread
@@ -115,8 +99,7 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
     const n = streams.global.unread + streams.room.unread
     unread.hidden = muted || !n
     unread.textContent = String(n)
-    field.placeholder =
-      room === 10 ? '이 고민방에만 보내기' : local ? '이 공간에만 보내기' : '모든 방에 보내기'
+    field.placeholder = local ? '이 방에만 보내기' : '두 방에 보내기'
     field.disabled = !total
     form.querySelector('[type=submit]').disabled = !total
   }
@@ -126,11 +109,9 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
     if (!box.hidden) state.unread = 0
     const intro = document.createElement('p')
     intro.textContent =
-      room === 10
-        ? '지금 이 방에 있는 사람만 읽어요. 실명과 연락처는 빼 주세요.'
-        : channel === 'room'
-          ? place(room) + '에 있는 사람만 읽어요.'
-          : '로비와 모든 싸우나, 휴게실에 보여요. 옥상 고민방에는 전달되지 않아요.'
+      channel === 'room'
+        ? place(room) + '에 있는 사람만 읽어요.'
+        : '짝사랑과 재회 찜질방에 있는 사람들이 함께 읽어요.'
     log.replaceChildren(intro, ...state.lines)
     field.value = state.text
     attach(state.look)
@@ -141,14 +122,13 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
   tabs.forEach(
     (b) =>
       (b.onclick = () => {
-        if (channel === b.dataset.channel || room === 10) return
+        if (channel === b.dataset.channel) return
         streams[channel].text = field.value
         streams[channel].look = draft
         display(b.dataset.channel)
       }),
   )
   function open() {
-    if (el.hidden) return
     stop()
     box.hidden = false
     toggle.hidden = true
@@ -164,25 +144,6 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
     box.hidden = true
     toggle.setAttribute('aria-expanded', 'false')
   }
-  function enter(n, joined = null) {
-    close()
-    const keep = room !== -2 && n !== -2 && room !== 10 && n !== 10
-    if (!keep) streams.global = stream()
-    else if (channel === 'global') {
-      streams.global.text = field.value
-      streams.global.look = draft
-    }
-    if (n !== room || !keep) {
-      streams.room = stream()
-      count = localCount = 0
-    }
-    bath = joined
-    room = n
-    el.hidden = n === -2
-    display(rooms[n] || n === 10 ? 'room' : 'global')
-  }
-  find('#bathMembers').onclick = members
-  find('#chatRoof').onclick = openBaths
   toggle.onclick = open
   find('#fold').onclick = close
   mute.onclick = () => {
@@ -210,7 +171,6 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
     field.focus()
   }
   function key(e) {
-    if (el.hidden) return false
     if (e.isComposing || composing) return true
     if (e.code === 'Escape' && !box.hidden) {
       e.preventDefault()
@@ -226,7 +186,6 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
     return false
   }
   function receive(m) {
-    if (room === -2) return
     if (m.type === 'report') {
       if (m.error) return notify(m.error)
       for (const state of Object.values(streams)) {
@@ -262,7 +221,7 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
     }
     if (m.type !== 'chat' && m.type !== 'look') return
     const scope = m.channel === 'room' ? 'room' : 'global'
-    if ((scope === 'room' && m.room !== room) || (scope === 'global' && room === 10)) return
+    if ((scope === 'room' && m.room !== room) || (m.room !== 0 && m.room !== 1)) return
     const state = streams[scope]
     const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 40 || m.mine
     const line = document.createElement('div'),
@@ -343,10 +302,10 @@ export function createChat({ openBaths, members, icon, send, stop, notify, outfi
   window.visualViewport?.addEventListener('resize', viewport)
   window.visualViewport?.addEventListener('scroll', viewport)
   viewport()
+  display('room')
   return {
     key,
     open,
-    enter,
     close,
     receive,
     project,

@@ -1,11 +1,11 @@
 import { npc } from './npc-lines.js'
-import { elements } from './fortune.js'
+import { bindOwner, elements, entryChart, resetVisitChart } from './fortune.js'
 import { conversation, Left } from './talk.js'
 import { reading, readDate } from './saju.js'
 import { picture } from './saju-art.js'
-import { loadMatch } from './match.js'
+import { loadMatch, openMatch } from './match.js'
 import { contactTip, funChance, goodDay } from './advice.js'
-import { isoDate, keepCrush } from './crushMemory.js'
+import { isoDate, keepCrush, crushEntry } from './crushMemory.js'
 
 const nameKey = 'xauna.visitor.name'
 const safe = (text) =>
@@ -257,7 +257,7 @@ function memoryCard({ self, partner, meetingPlace, relationship }) {
 
 const consent = (until, signedIn) => `<div class="talkTerms">
     <p>적은 답을 서버로 보내 알아볼 수 없는 비교값으로 바꿔요. 답 그대로는 저장하지 않아요. 가린 이름, 만난 곳, 비교값, 맡긴 시각, 동의 기록만 ${safe(until)}까지 보관해요. 사주에 적은 생일은 쓰지 않아요.</p>
-    <p>맡기지 않아도 싸우나는 그대로 쓸 수 있어요. 이어져도 둘 다 좋다고 해야 대화가 열려요.</p>
+    <p>두 분 모두 수락해야 대화가 열려요. 동의하지 않으면 등록하지 않고 처음으로 돌아갈 수 있어요.</p>
     ${signedIn ? '' : '<p>처음 로그인하면 x-mas에 가입돼요. Google 계정 식별자, 이메일과 기본 프로필은 탈퇴할 때까지 보관해요.</p>'}
     <a href="/privacy.html" target="_blank" rel="noopener noreferrer">개인정보 처리방침</a> · <a href="/terms.html" target="_blank" rel="noopener noreferrer">이용약관</a>
   </div>
@@ -363,41 +363,134 @@ export async function readFortune(talk, name, load = loadMatch) {
   if (keep === 'crush') await keepCrush(talk, load, { self: isoDate(birth), peer: partner && isoDate(partner) })
 }
 
-const offer = [
-  [true, npc('intro.offer.1')],
-  [false, '나중에 볼게요 · 바로 입장', true],
-]
+function choices(name, label, options) {
+  return `<label>${label}<select name="${name}"><option value="">선택</option>${Object.entries(options)
+    .map(([key, value]) => `<option value="${key}">${value}</option>`).join('')}</select></label>`
+}
 
-// The first visit: name, a short tour, the wrist key, then the free reading.
-export async function welcome(root, { number, place, issue, take }) {
-  const talk = conversation(root, { skip: npc('intro.welcome.1') })
-  async function handKey(line) {
-    issue()
-    await talk.choose(line, [[true, npc('intro.handKey.1')]])
-    take()
+async function reunionEntry(talk, draft) {
+  const answers = await talk.ask(npc('intro.welcome.11'), {
+    fields: `<small>실명 대신 베타 체험용 가상 정보를 적어 주세요.</small>
+      <div class="talkPair"><label>내 이름<input name="self" maxlength="80"></label>
+      <label>그 사람 이름<input name="partner" maxlength="80"></label></div>
+      ${choices('place', '처음 만난 곳', places)}
+      <div class="talkPair">${choices('mine', '당시 나', roles)}${choices('theirs', '당시 그 사람', roles)}</div>
+      ${choices('age', '그 사람 나이', ages)}
+      <div class="talkPair"><label>시작한 연월<input name="month" inputmode="numeric" maxlength="7" placeholder="예: 202304"></label>
+      <label>함께한 개월 수<input name="months" inputmode="numeric" maxlength="4" placeholder="예: 15"></label></div>`,
+    draft,
+    submit: '추억 확인하기',
+    options: [[null, '다시 선택하기']],
+    read(form) {
+      const data = new FormData(form)
+      const self = clean(data.get('self'))
+      const partner = clean(data.get('partner'))
+      if (!self || !partner) return { error: npc('intro.memories.2') }
+      if (['mine', 'theirs', 'age', 'place'].some(key => !data.get(key)))
+        return { error: '만난 곳과 두 사람의 정보도 선택해 주세요.' }
+      const parts = /^(\d{4})\D?(\d{2})$/.exec(data.get('month').trim())
+      const startedAt = parts && parts[1] + '-' + parts[2]
+      if (!/^(19|20)\d{2}-(0[1-9]|1[0-2])$/.test(startedAt) || startedAt > new Date().toISOString().slice(0, 7))
+        return { error: npc('intro.memories.8') }
+      const months = data.get('months').trim()
+      if (!/^\d{1,4}$/.test(months)) return { error: npc('intro.memories.10') }
+      return { value: {
+        type: 'A',
+        self: { name: self, occupation: { type: data.get('mine') } },
+        partner: { name: partner, occupation: { type: data.get('theirs') }, ageRelation: data.get('age') },
+        meetingPlace: { type: data.get('place') },
+        relationship: { startedAt, durationYears: Math.floor(months / 12), durationMonths: months % 12 },
+      } }
+    },
+  })
+  if (answers) return { answers, card: memoryCard(answers), consent }
+}
+
+async function findPerson(talk, room, chart, api, owner, fields) {
+  const crush = room === 1
+  const preview = api.previewMatching === true
+  const status = preview ? { open: true } : await talk.wait(
+    npc('intro.welcome.3'), crush ? api.crushStatus() : api.matchStatus(),
+  )
+  if (!preview && (status.kept || status.open || status.ended) && status.owner !== owner) throw Error('Account changed')
+  if (status.kept) return npc('intro.welcome.6')
+  if (status.ended) {
+    const choice = await talk.choose(npc('crushMemory.keepCrush.5'), [
+      ['review', '지난 마음 확인 · 차단 및 신고'],
+      ...(status.open ? [['register', '새로 등록하기']] : []),
+      [null, '다시 선택하기', true],
+    ])
+    if (choice === 'review') await openMatch(document.querySelector('#panel'), room, api)
+    if (choice !== 'register') return
   }
-  try {
-    let name = visitorName()
-    if (name) {
-      await handKey(npc('intro.welcome.2', { name, number: Number(number) }))
-    } else {
-      await talk.say(npc('intro.welcome.3', { placeGreeting: place ? ` ${place}로 오셨군요.` : '' }))
-      await talk.say(npc('intro.welcome.4'))
-      name = await askName(talk, npc('intro.welcome.5'))
-      if (
-        await talk.choose(npc('intro.welcome.6', { name }), [
-          [true, npc('intro.welcome.7')],
-          [false, npc('intro.welcome.8'), true],
-        ])
-      )
-        await explain(talk)
-      await handKey(npc('intro.welcome.9', { number: Number(number) }))
+  if (!status.open) {
+    await talk.say(npc('intro.welcome.4'))
+    return
+  }
+  const until = preview ? '' : new Date(status.until).toLocaleDateString('ko', { month: 'long', day: 'numeric' })
+  for (;;) {
+    const draft = crush
+      ? await crushEntry(talk, isoDate(chart.birth), preview ? null : api.searchPlaces, until, fields)
+      : await reunionEntry(talk, fields)
+    if (!draft) return
+    talk.card(draft.card)
+    const submit = await talk.ask(preview ? npc('intro.welcome.10') : npc('intro.welcome.7'), {
+      fields: preview ? '' : draft.consent(until, true),
+      submit: preview ? '상대 찾기 체험하기' : '동의하고 상대 찾기',
+      options: [['edit', '입력 수정'], [null, '다시 선택하기']],
+      read(form) {
+        if (!preview && !(form.elements.processing.checked && form.elements.matching.checked))
+          return { error: npc('intro.keepMemory.8') }
+        return { value: 'save' }
+      },
+    })
+    talk.card()
+    if (!submit) return
+    if (submit === 'edit') continue
+    if (preview) return npc('intro.welcome.10')
+    const result = await talk.wait(npc('intro.welcome.15'), crush
+      ? api.keepCrush(draft.answers, status.owner)
+      : api.keepMemory(draft.answers, status.owner))
+    return result.met ? npc('intro.welcome.9') : npc('intro.welcome.8')
+  }
+}
+
+export async function welcome(root, { issue, take, number }, load = loadMatch) {
+  for (;;) {
+    resetVisitChart()
+    const talk = conversation(root)
+    const room = await talk.choose(npc('intro.welcome.1'), [
+      [1, '짝사랑', false, 'heart-handshake'],
+      [0, '재회', false, 'heart'],
+    ])
+    issue()
+    const chart = await entryChart(talk, room)
+    if (!chart) continue
+    const fields = {}
+    for (;;) {
+      try {
+        const api = await talk.wait(npc('intro.welcome.3'), load())
+        let owner = api.previewMatching ? null : await talk.wait(npc('intro.welcome.15'), api.currentGoogleUser())
+        if (!api.previewMatching && !owner) {
+          if (!await talk.choose(npc('intro.welcome.14'), [
+            [true, 'Google로 로그인'], [false, '다시 선택하기', true],
+          ])) break
+          owner = await talk.wait(npc('intro.welcome.3'), api.requireGoogle())
+        }
+        if (!api.previewMatching && (!owner || !bindOwner(chart, api, owner))) break
+        const result = await findPerson(talk, room, chart, api, owner, fields)
+        if (!result || (owner && !bindOwner(chart, api, owner))) break
+        take()
+        const name = room === 1 ? '짝사랑' : '재회'
+        return { room, result: result + ' ' + npc('intro.welcome.2', { name, number: Number(number) }) }
+      } catch (error) {
+        if (error instanceof Left) throw error
+        talk.card()
+        if (!await talk.choose(npc('intro.welcome.12'), [
+          [true, '다시 시도'], [false, '다시 선택하기', true],
+        ])) break
+      }
     }
-    if (await talk.choose(npc('intro.welcome.10'), offer))
-      await elements(talk, name)
-  } catch (error) {
-    // Skipping is a choice, and a broken line must not lock anyone out of the sauna.
-    if (!(error instanceof Left)) console.error(error)
   }
 }
 

@@ -86,7 +86,7 @@ export function counter(renderer, number) {
   const logo = new T.TextureLoader().load('/sauna/x-auna-wordmark.png')
   logo.colorSpace = T.SRGBColorSpace
 
-  plane(fixed, 0, 2.74, -1.036, 1.16, 0.387, imageMat(logo))
+  plane(fixed, 0, 3.12, -1.036, 1.16, 0.387, imageMat(logo))
   box(fixed, 0, 0.12, 0.88, 14, 1.55, 0.21, ebony)
   for (let i = -90; i <= 90; i++) box(fixed, i * 0.074, 0.12, 0.995, 0.054, 1.54, 0.08, walnut)
   box(fixed, 0, 0.897, 1.042, 14, 0.014, 0.014, light)
@@ -146,14 +146,19 @@ export function counter(renderer, number) {
       z: mix(band.position.z, 1.27, pass),
     }
   }
+  let dialogTop
   function animate(ms) {
     const t = reduce.matches ? 0 : ms * 0.001
     const aspect = innerWidth / innerHeight
     camera.aspect = aspect
     camera.fov = aspect < 0.85 ? Math.min(69, (2 * Math.atan(0.338 / aspect) * 360) / tau) : 42
-    camera.position.set(0, 1.99, 4.04)
+    const top = document.querySelector('#reception .talk')?.offsetTop ?? innerHeight
+    dialogTop = reduce.matches || dialogTop == null ? top : mix(dialogTop, top, 0.19)
+    const compact = Math.max(0, 0.62 - dialogTop / innerHeight)
+    camera.position.set(0, 1.99, 4.04 + compact * 8.5)
     camera.lookAt(0, aspect < 0.85 ? 1.16 : 1.38, 0)
-    camera.updateProjectionMatrix()
+    const offset = Math.max(0, 0.397 * innerHeight - dialogTop * 0.49)
+    camera.setViewOffset(innerWidth, innerHeight, 0, offset, innerWidth, innerHeight)
     greet(t, issued, handOver(performance.now()))
     renderer.render(scene, camera)
     frame = requestAnimationFrame(animate)

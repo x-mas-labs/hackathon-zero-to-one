@@ -306,7 +306,7 @@ export function Crush({ close }: { close: () => void }) {
 
   if (!enabled) return <>
     <h2>지금은 보관함이 닫혀 있어요</h2>
-    <p>열려 있을 때 카운터의 양머리에게 말을 걸면 썸을 맡길 수 있어요.</p>
+    <p>다시 입장할 때 짝사랑을 선택하면 썸을 맡길 수 있어요.</p>
   </>
   if (state === 'loading') return <p role="status">보관함을 여는 중이에요.</p>
   if (state === 'error') return <>
@@ -317,7 +317,7 @@ export function Crush({ close }: { close: () => void }) {
   const busy = state === 'busy'
   const talking = mark?.state === 'matched' && room && room.state !== 'unavailable' ? room : null
   const saved = mark && 'created_at' in mark ? mark : null
-  const where = accepting ? '로비 카운터의 양머리에게 말을 걸면 썸을 맡길 수 있어요.' : '지금은 썸을 맡는 기간이 아니에요.'
+  const where = accepting ? '다시 입장할 때 짝사랑을 선택하면 썸을 맡길 수 있어요.' : '지금은 썸을 맡는 기간이 아니에요.'
   return <>
     <fieldset disabled={busy}>
       {confirm === 'safety' ? <Safety act={(action, reason) => act(action, reason)} back={() => setConfirm(null)} /> : <>

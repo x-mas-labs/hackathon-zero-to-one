@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/sauna/x-auna.png" />
     <meta property="og:site_name" content="X-AUNA" />
-    <meta property="og:title" content="X-AUNA · 주파수 싸우나" />
+    <meta property="og:title" content="X-AUNA · 짝사랑과 재회 찜질방" />
     <link rel="canonical" href="https://xauna.app/" />
     <link rel="apple-touch-icon" href="/sauna/x-auna.png" />
-    <title>X-AUNA · 주파수 싸우나</title>
+    <title>X-AUNA · 짝사랑과 재회 찜질방</title>
   </head>
   <body>
     <div id="root"></div>
@@ -18,10 +18,9 @@
       <canvas id="world"></canvas>
       <div id="hud">
         <div id="top">
-          <button id="where"></button>
+          <div id="where"></div>
           <div id="tools"></div>
         </div>
-        <button id="roomBoard" hidden>게시판 · 후기</button>
         <section id="mixer" aria-label="소리 조절" hidden>
           <strong id="nowPlaying"></strong>
           <label>전체 음량<input id="songVolume" type="range" value="76" /><output></output></label>
@@ -29,14 +28,13 @@
         <div id="toast"></div>
         <div id="wish"></div>
         <div id="stick"><div></div></div>
-        <button hidden id="benchMail">엽서 읽기</button>
         <button id="action"></button>
         <div id="bottom"></div>
       </div>
       <dialog id="panel"></dialog>
       <div id="load">
         <img src="/sauna/x-auna.png" alt="X-AUNA" fetchpriority="high" />
-        <span role="status">주파수 싸우나 입장 중</span>
+        <span role="status">짝사랑과 재회 찜질방 입장 중</span>
       </div>
     </template>
     <script type="module" src="/src/main.tsx"></script>

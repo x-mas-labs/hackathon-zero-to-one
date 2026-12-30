@@ -15,6 +15,7 @@ export { crushStatus, keepCrush, searchPlaces } from './SaunaCrush'
 
 // Only production compares answers across two accounts.
 const enabled = xMatchingEnabled && import.meta.env.VITE_MEMORY_MODE === 'paired'
+export const previewMatching = import.meta.env.VITE_MEMORY_MODE !== 'paired'
 const failed = '연결이 원활하지 않아요. 잠시 후 다시 시도해 주세요.'
 
 export async function matchStatus() {
@@ -24,14 +25,16 @@ export async function matchStatus() {
   return {
     open: season.state === 'collecting',
     until: season.expires_at,
+    owner,
     signedIn: !!owner,
     kept,
   }
 }
 
 // Call from a click: signing in opens a popup before any waiting.
-export async function keepMemory(answers: Answers) {
+export async function keepMemory(answers: Answers, expected?: string) {
   const owner = await requireGoogle()
+  if (expected && owner !== expected) throw new Error('계정이 바뀌었어요. 처음부터 다시 시작해 주세요.')
   let box: Awaited<ReturnType<typeof sealPaired>>
   try {
     box = await sealPaired(owner, answers)
@@ -144,7 +147,7 @@ function Match({ close }: { close: () => void }) {
 
   if (!enabled) return <>
     <h2>지금은 보관함이 닫혀 있어요</h2>
-    <p>열려 있을 때 카운터의 양머리에게 말을 걸면 둘만의 추억을 남길 수 있어요.</p>
+    <p>다시 입장할 때 재회를 선택하면 둘만의 추억을 남길 수 있어요.</p>
   </>
   if (state === 'loading') return <p role="status">보관함을 여는 중이에요.</p>
   if (state === 'error') return <>
@@ -161,11 +164,11 @@ function Match({ close }: { close: () => void }) {
         <button className="main" onClick={login}>Google로 로그인</button>
       </> : !letter ? <>
         <h2>아직 맡긴 추억이 없어요</h2>
-        <p>로비 카운터의 양머리에게 말을 걸면 둘만의 추억을 남길 수 있어요.</p>
+        <p>다시 입장할 때 재회를 선택하면 둘만의 추억을 남길 수 있어요.</p>
       </> : <>
         {letter.legacy ? <>
           <h2>예전 방식으로 맡긴 추억이에요</h2>
-          <p>지금 방식으로 이어지려면 이 추억을 지우고 카운터에서 다시 맡겨 주세요.</p>
+          <p>지금 방식으로 이어지려면 이 추억을 지우고 다시 입장해 맡겨 주세요.</p>
         </> : !room ? <>
           <h2>추억은 잘 있어요</h2>
           <p role="alert">같은 추억을 남긴 사람이 있는지는 확인하지 못했어요. 곧 다시 살펴볼게요.</p>
@@ -223,10 +226,11 @@ function Box({ close }: { close: () => void }) {
   </>
 }
 
-export function mountMatch(container: HTMLElement, panel: HTMLDialogElement) {
+export function mountMatch(container: HTMLElement, panel: HTMLDialogElement, room?: 0 | 1) {
   const root = createRoot(container)
   panel.addEventListener('close', () => root.unmount(), { once: true })
-  root.render(<Box close={() => panel.close()} />)
+  const View = room === 1 ? Crush : room === 0 ? Match : Box
+  root.render(<View close={() => panel.close()} />)
 }
 
 export { currentGoogleUser, requireGoogle, cancelGoogle }

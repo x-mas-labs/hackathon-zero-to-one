@@ -46,7 +46,7 @@ it('reports whether a memory is already kept', async () => {
   pairing.readSeason.mockResolvedValue({ state: 'collecting', expires_at: '2027-01-10' })
   pairing.readPaired.mockResolvedValue(box({ state: 'unavailable' }))
   const { matchStatus } = await import('./SaunaMatch')
-  expect(await matchStatus()).toEqual({ open: true, until: '2027-01-10', signedIn: true, kept: true })
+  expect(await matchStatus()).toEqual({ open: true, until: '2027-01-10', owner: 'me', signedIn: true, kept: true })
 })
 
 it('asks before anything else when nobody is signed in', async () => {

@@ -1882,3 +1882,17 @@ body:has(.closet[open]) :is(#hud,#saunaHeat) {visibility:hidden}
 
 #eggSnacks {display:flex;gap:8px;margin-top:8px}
 #eggSnacks button {flex:1;min-width:0;height:auto;min-height:54px;white-space:normal}
+
+#action[hidden], #bottom:empty { display:none }
+#where { cursor:default }
+#reception .talkPair { grid-template-columns:repeat(2,minmax(0,1fr)) }
+#reception .talkPair label { grid-template-columns:minmax(0,1fr) }
+#reception .talkPair select { padding:8px }
+#reception .talkForm:has([name=month]) { gap:12px }
+@media (min-width:720px) {
+  #reception .talkForm:has([name=month]) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #reception .talkForm:has([name=month]) > :is(small,.talkError) { grid-column:1/-1 }
+  #reception .talkForm:has([name=month]) > label { grid-template-columns:1fr;align-content:start }
+  #reception .talkForm:has([name=month]) select { height:52px }
+  #reception .talkForm:has([name=month]) .talkPair:has([name=month]) { grid-column:1/-1 }
+}

@@ -303,7 +303,7 @@ function PostOffice({ reset }: { reset: () => void }) {
         <h1>{page === 'fresh' ? t('기억 편지를 봉인했어요', 'Your letter is sealed', '手紙に封をしました') : t('내 기억 편지', 'My memory letter', '私の思い出の手紙')}</h1>
         <div className="letter-summary">
           <h2>{letter.self} · {letter.partner}</h2>
-          <p>{t('처음 만난 곳 · ', 'Where we met · ', '出会った場所 · ')}{places[letter.place]}</p>
+          {letter.place && <p>{t('처음 만난 곳 · ', 'Where we met · ', '出会った場所 · ')}{places[letter.place]}</p>}
           <p className="muted">{t('봉인일 · ', 'Sealed · ', '封をした日時 · ')}<time dateTime={letter.sealedAt}>{dateFormat.format(new Date(letter.sealedAt))}</time> KST</p>
         </div>
         {notice && <p role="status">{notice}</p>}

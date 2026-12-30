@@ -32,7 +32,7 @@
 | intro.welcome.8 | 상대가 같은 마음을 등록하면 손목키에서 확인할 수 있어요. |
 | intro.welcome.9 | 서로의 마음이 닿았어요. 손목키에서 확인해 보세요. |
 | intro.welcome.10 | 체험 모드예요. 입력한 정보는 저장되지 않고 실제 상대와 연결되지 않아요. |
-| intro.welcome.11 | 함께했던 두 사람의 추억을 적어 주세요. |
+| intro.welcome.11 | 그때 두 분이 쓰던 이름과 사귀기 시작한 날을 알려 주세요. |
 | intro.welcome.12 | 로그인이나 등록을 마치지 못했어요. 다시 시도할까요? |
 | intro.welcome.14 | 매칭을 위해 Google로 로그인해 주세요. |
 | intro.welcome.15 | 등록한 마음을 찾고 있어요. |
@@ -240,28 +240,14 @@
 
 ## 재회와 짝사랑
 
-### [intro.ages](../public/sauna/intro.js)
-
-| ID | 대사 |
-| --- | --- |
-| intro.ages.1 | 나보다 많아요 |
-| intro.ages.2 | 동갑이에요 |
-| intro.ages.3 | 나보다 적어요 |
-
 ### [intro.memories](../public/sauna/intro.js)
 
 | ID | 대사 |
 | --- | --- |
-| intro.memories.1 | 두 사람 이름을 적어 주세요. 그 사람도 똑같이 적어야 이어져요. |
 | intro.memories.2 | 두 사람의 이름을 모두 적어 주세요. |
-| intro.memories.3 | 둘이 처음 만난 곳은 어디였어요? |
-| intro.memories.4 | 그때 나는 학생이었어요, 직장인이었어요? |
-| intro.memories.5 | 그 사람은요? |
-| intro.memories.6 | 그 사람 나이는요? |
-| intro.memories.7 | 몇 년 몇 월에 사귀기 시작했어요? |
-| intro.memories.8 | 이번 달까지의 연월을 여섯 자리로 적어 주세요. 예: 202304 |
-| intro.memories.9 | 얼마나 사귀었어요? 두 달 정도는 서로 달라도 괜찮아요. |
-| intro.memories.10 | 함께한 기간을 숫자로 적어 주세요. |
+| intro.memories.3 | 생년월일을 양력으로 여덟 자리까지 적어 주세요. 예) 19950310 |
+| intro.memories.4 | 두 분이 태어난 뒤부터 오늘까지의 날짜를 여덟 자리로 적어 주세요. 예) 20230415 |
+| intro.memories.5 | 이름과 생년월일이 모두 같으면 두 사람을 구분할 수 없어요. |
 
 ### [intro.keepMemory](../public/sauna/intro.js)
 

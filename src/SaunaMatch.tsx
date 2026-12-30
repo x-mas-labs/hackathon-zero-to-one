@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Account } from './christmas/Account'
 import { cancelGoogle, currentGoogleUser, requireGoogle, signOutGoogle } from './christmas/google'
 import { authorization, deletePaired, readPaired, readSeason, requestPaired, sealPaired } from './christmas/pairing'
-import { places, type Answers } from './christmas/Questions'
+import type { ReunionAnswers } from './christmas/pairing'
 import { messageText, type Action, type RoomState } from './christmas/Room'
 import { useRoomSync } from './christmas/useRoomSync'
 import type { Mailbox } from './christmas/demo'
@@ -32,7 +32,7 @@ export async function matchStatus() {
 }
 
 // Call from a click: signing in opens a popup before any waiting.
-export async function keepMemory(answers: Answers, expected?: string) {
+export async function keepMemory(answers: ReunionAnswers, expected?: string) {
   const owner = await requireGoogle()
   if (expected && owner !== expected) throw new Error('계정이 바뀌었어요. 처음부터 다시 시작해 주세요.')
   let box: Awaited<ReturnType<typeof sealPaired>>
@@ -86,6 +86,7 @@ function Match({ close }: { close: () => void }) {
   const version = useRef(0)
   const letter = box?.letters.A
   const room = box?.room
+  const previous = letter?.matchVersion !== 3 && room?.state === 'unavailable'
 
   const load = useCallback(async () => {
     setState('loading')
@@ -103,7 +104,7 @@ function Match({ close }: { close: () => void }) {
   }, [load])
 
   useRoomSync(
-    state === 'ready' && !!owner && !!letter && !letter.legacy && !confirm,
+    state === 'ready' && !!owner && !!letter && !previous && !confirm,
     room?.state === 'connected' ? 2500 : 6000,
     async active => {
       const read = version.current
@@ -166,9 +167,9 @@ function Match({ close }: { close: () => void }) {
         <h2>아직 맡긴 추억이 없어요</h2>
         <p>다시 입장할 때 재회를 선택하면 둘만의 추억을 남길 수 있어요.</p>
       </> : <>
-        {letter.legacy ? <>
+        {previous ? <>
           <h2>예전 방식으로 맡긴 추억이에요</h2>
-          <p>지금 방식으로 이어지려면 이 추억을 지우고 다시 입장해 맡겨 주세요.</p>
+          <p>지금은 두 사람의 이름과 생년월일, 사귀기 시작한 날로 찾아요. 새로 등록하려면 이 추억을 지우고 다시 입장해 주세요.</p>
         </> : !room ? <>
           <h2>추억은 잘 있어요</h2>
           <p role="alert">같은 추억을 남긴 사람이 있는지는 확인하지 못했어요. 곧 다시 살펴볼게요.</p>
@@ -188,7 +189,6 @@ function Match({ close }: { close: () => void }) {
         </> : room.state === 'connected' && <Talk room={room} act={act} />}
         {room?.state !== 'connected' && <dl>
           <div><dt>두 사람</dt><dd>{letter.self} · {letter.partner}</dd></div>
-          <div><dt>처음 만난 곳</dt><dd>{places[letter.place]}</dd></div>
           <div><dt>맡긴 날</dt><dd>{new Date(letter.sealedAt).toLocaleDateString('ko')}</dd></div>
         </dl>}
         {confirm ? <div className="matchConfirm" role="group" aria-label="선택 확인">

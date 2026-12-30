@@ -181,82 +181,17 @@ async function counsel(talk, name, birth, partner) {
   }
 }
 
-const places = {
-  school: '학교',
-  work: '직장',
-  introduction: '지인 소개',
-  gathering: '모임',
-  online: '온라인',
-  cafe: '카페',
-  restaurant: '식당',
-  park: '공원',
-  other: '기타',
-}
-const roles = { student: '학생', job: '직장인' }
-const ages = { older: npc('intro.ages.1'), same: npc('intro.ages.2'), younger: npc('intro.ages.3') }
-
-// Matching compares both people's answers, so each question asks for what the other can also know.
-async function memories(talk, name) {
-  const names = await talk.ask(npc('intro.memories.1'), {
-    fields: `<label>내 이름<input name="self" maxlength="80" value="${safe(name)}"></label><label>그 사람 이름<input name="partner" maxlength="80"></label><small>베타 기간이라 가상 정보만 적어 주세요.</small>`,
-    read(form) {
-      const self = clean(form.elements.self.value)
-      const partner = clean(form.elements.partner.value)
-      return self && partner ? { value: { self, partner } } : { error: npc('intro.memories.2') }
-    },
-  })
-  const place = await talk.choose(npc('intro.memories.3'), Object.entries(places))
-  const mine = await talk.choose(npc('intro.memories.4'), Object.entries(roles))
-  const theirs = await talk.choose(npc('intro.memories.5'), Object.entries(roles))
-  const age = await talk.choose(npc('intro.memories.6'), Object.entries(ages))
-  const startedAt = await talk.ask(npc('intro.memories.7'), {
-    fields:
-      '<label>시작한 연월<input name="month" inputmode="numeric" maxlength="9" placeholder="예: 202304"></label>',
-    read(form) {
-      const parts = /^(\d{4})\D*(\d{1,2})\D*$/.exec(form.elements.month.value.normalize('NFKC').trim())
-      const value = parts && parts[1] + '-' + parts[2].padStart(2, '0')
-      return value && /^(19|20)\d{2}-(0[1-9]|1[0-2])$/.test(value) && value <= new Date().toISOString().slice(0, 7)
-        ? { value }
-        : { error: npc('intro.memories.8') }
-    },
-  })
-  const length = await talk.ask(npc('intro.memories.9'), {
-    fields:
-      '<div class="talkPair"><label>년<input name="years" inputmode="numeric" maxlength="2" placeholder="0"></label><label>개월<input name="months" inputmode="numeric" maxlength="2" placeholder="0"></label></div>',
-    read(form) {
-      const parts = [form.elements.years.value.trim(), form.elements.months.value.trim()]
-      if (!parts.some(Boolean) || !parts.every((v) => /^\d{0,2}$/.test(v)))
-        return { error: npc('intro.memories.10') }
-      return { value: Number(parts[0]) * 12 + Number(parts[1]) }
-    },
-  })
-  return {
-    type: 'A',
-    self: { name: names.self, occupation: { type: mine } },
-    partner: { name: names.partner, occupation: { type: theirs }, ageRelation: age },
-    meetingPlace: { type: place },
-    relationship: {
-      startedAt,
-      durationYears: Math.floor(length / 12),
-      durationMonths: length % 12,
-    },
-  }
-}
-
-function memoryCard({ self, partner, meetingPlace, relationship }) {
+function memoryCard({ self, partner, startedAt }) {
   const rows = [
-    ['두 사람', `${self.name} · ${partner.name}`],
-    ['그때', `${roles[self.occupation.type]} · ${roles[partner.occupation.type]}`],
-    ['나이', '그 사람이 ' + ages[partner.ageRelation]],
-    ['처음 만난 곳', places[meetingPlace.type]],
-    ['시작한 달', relationship.startedAt.replace('-', '년 ') + '월'],
-    ['함께한 기간', `${relationship.durationYears}년 ${relationship.durationMonths}개월`],
+    ['사귀기 시작한 날', startedAt.replaceAll('-', '.')],
+    ['나', self.name + ' · ' + self.birth.replaceAll('-', '.')],
+    ['그 사람', partner.name + ' · ' + partner.birth.replaceAll('-', '.')],
   ]
   return `<dl class="memoryRows">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${safe(v)}</dd></div>`).join('')}</dl>`
 }
 
 const consent = (until, signedIn) => `<div class="talkTerms">
-    <p>적은 답을 서버로 보내 알아볼 수 없는 비교값으로 바꿔요. 답 그대로는 저장하지 않아요. 가린 이름, 만난 곳, 비교값, 맡긴 시각, 동의 기록만 ${safe(until)}까지 보관해요. 사주에 적은 생일은 쓰지 않아요.</p>
+    <p>두 사람의 이름과 생년월일, 사귀기 시작한 날을 서버로 보내 비교해요. 원문은 저장하지 않아요. 가린 이름과 비교값, 등록 시각, 동의 기록은 ${safe(until)}까지 보관해요.</p>
     <p>두 분 모두 수락해야 대화가 열려요. 동의하지 않으면 등록하지 않고 처음으로 돌아갈 수 있어요.</p>
     ${signedIn ? '' : '<p>처음 로그인하면 x-mas에 가입돼요. Google 계정 식별자, 이메일과 기본 프로필은 탈퇴할 때까지 보관해요.</p>'}
     <a href="/privacy.html" target="_blank" rel="noopener noreferrer">개인정보 처리방침</a> · <a href="/terms.html" target="_blank" rel="noopener noreferrer">이용약관</a>
@@ -283,10 +218,12 @@ export async function keepMemory(talk, name, load = loadMatch) {
     await talk.say(npc('intro.keepMemory.3'))
     return
   }
+  const draft = { self: name }
   let answers
   do {
     talk.card()
-    answers = await memories(talk, name)
+    answers = await reunionAnswers(talk, draft)
+    if (!answers) return
     talk.card(memoryCard(answers))
   } while (
     !(await talk.choose(npc('intro.keepMemory.4'), [
@@ -363,21 +300,14 @@ export async function readFortune(talk, name, load = loadMatch) {
   if (keep === 'crush') await keepCrush(talk, load, { self: isoDate(birth), peer: partner && isoDate(partner) })
 }
 
-function choices(name, label, options) {
-  return `<label>${label}<select name="${name}"><option value="">선택</option>${Object.entries(options)
-    .map(([key, value]) => `<option value="${key}">${value}</option>`).join('')}</select></label>`
-}
-
-async function reunionEntry(talk, draft) {
-  const answers = await talk.ask(npc('intro.welcome.11'), {
-    fields: `<small>실명 대신 베타 체험용 가상 정보를 적어 주세요.</small>
-      <div class="talkPair"><label>내 이름<input name="self" maxlength="80"></label>
+function reunionAnswers(talk, draft, selfBirth) {
+  return talk.ask(npc('intro.welcome.11'), {
+    fields: `<div class="talkPair"><label>내 이름<input name="self" maxlength="80"></label>
       <label>그 사람 이름<input name="partner" maxlength="80"></label></div>
-      ${choices('place', '처음 만난 곳', places)}
-      <div class="talkPair">${choices('mine', '당시 나', roles)}${choices('theirs', '당시 그 사람', roles)}</div>
-      ${choices('age', '그 사람 나이', ages)}
-      <div class="talkPair"><label>시작한 연월<input name="month" inputmode="numeric" maxlength="7" placeholder="예: 202304"></label>
-      <label>함께한 개월 수<input name="months" inputmode="numeric" maxlength="4" placeholder="예: 15"></label></div>`,
+      ${selfBirth ? '' : '<label>내 생년월일<input name="selfBirth" inputmode="numeric" maxlength="12" placeholder="예: 19950618"></label>'}
+      <label>그 사람 생년월일<input name="peer" inputmode="numeric" maxlength="12" placeholder="예: 19950310"></label>
+      <label>사귀기 시작한 날<input name="startedAt" inputmode="numeric" maxlength="12" placeholder="예: 20230415"></label>
+      <small>${selfBirth ? '내 생일은 사주에 적은 ' + selfBirth.replaceAll('-', '.') + '이에요. ' : ''}베타 체험용 가상 정보를 적어 주세요.</small>`,
     draft,
     submit: '추억 확인하기',
     options: [[null, '다시 선택하기']],
@@ -386,23 +316,25 @@ async function reunionEntry(talk, draft) {
       const self = clean(data.get('self'))
       const partner = clean(data.get('partner'))
       if (!self || !partner) return { error: npc('intro.memories.2') }
-      if (['mine', 'theirs', 'age', 'place'].some(key => !data.get(key)))
-        return { error: '만난 곳과 두 사람의 정보도 선택해 주세요.' }
-      const parts = /^(\d{4})\D?(\d{2})$/.exec(data.get('month').trim())
-      const startedAt = parts && parts[1] + '-' + parts[2]
-      if (!/^(19|20)\d{2}-(0[1-9]|1[0-2])$/.test(startedAt) || startedAt > new Date().toISOString().slice(0, 7))
-        return { error: npc('intro.memories.8') }
-      const months = data.get('months').trim()
-      if (!/^\d{1,4}$/.test(months)) return { error: npc('intro.memories.10') }
+      const mine = readDate(selfBirth || data.get('selfBirth'))
+      const peer = readDate(data.get('peer'))
+      if (!mine || !peer) return { error: npc('intro.memories.3') }
+      const start = readDate(data.get('startedAt'))
+      if (!start || isoDate(start) <= isoDate(mine) || isoDate(start) <= isoDate(peer))
+        return { error: npc('intro.memories.4') }
+      if (self.toLowerCase() === partner.toLowerCase() && isoDate(mine) === isoDate(peer))
+        return { error: npc('intro.memories.5') }
       return { value: {
-        type: 'A',
-        self: { name: self, occupation: { type: data.get('mine') } },
-        partner: { name: partner, occupation: { type: data.get('theirs') }, ageRelation: data.get('age') },
-        meetingPlace: { type: data.get('place') },
-        relationship: { startedAt, durationYears: Math.floor(months / 12), durationMonths: months % 12 },
+        type: 'A', matchVersion: 3, startedAt: isoDate(start),
+        self: { name: self, birth: isoDate(mine) },
+        partner: { name: partner, birth: isoDate(peer) },
       } }
     },
   })
+}
+
+async function reunionEntry(talk, draft, selfBirth) {
+  const answers = await reunionAnswers(talk, draft, selfBirth)
   if (answers) return { answers, card: memoryCard(answers), consent }
 }
 
@@ -431,7 +363,7 @@ async function findPerson(talk, room, chart, api, owner, fields) {
   for (;;) {
     const draft = crush
       ? await crushEntry(talk, isoDate(chart.birth), preview ? null : api.searchPlaces, until, fields)
-      : await reunionEntry(talk, fields)
+      : await reunionEntry(talk, fields, isoDate(chart.birth))
     if (!draft) return
     talk.card(draft.card)
     const submit = await talk.ask(preview ? npc('intro.welcome.10') : npc('intro.welcome.7'), {

@@ -136,19 +136,26 @@ it('collects the reunion answers in one form and never skips over a failed save'
   api.keepMemory.mockRejectedValueOnce(new Error('offline'))
   const pending = checkIn({}, async () => api)
   await readEntry('재회')
-  const data = { self: '봄', partner: '별', mine: 'student', theirs: 'job', age: 'older', place: 'cafe', month: '202304', months: '15' }
+  const data = { self: '봄', partner: '별', peer: '19920612', startedAt: '20230415' }
   await fill(data)
+  expect([...document.querySelectorAll('.talkForm [name]')].map(el => el.getAttribute('name')))
+    .toEqual(['self', 'partner', 'peer', 'startedAt'])
   await pick('추억 확인하기')
+  await heard('동의해 주세요')
+  expect(document.querySelector('.memoryRows')!.textContent).toContain('2023.04.15')
+  expect(document.querySelector('.memoryRows')!.textContent).toContain('1990.05.15')
+  expect(document.querySelector('.talkTerms')!.textContent).toContain('생년월일')
+  expect(api.keepMemory).not.toHaveBeenCalled()
   await agreeToEntry()
   await heard('등록을 마치지 못했어요')
   expect(document.querySelector('#reception')).not.toBeNull()
   expect(api.keepMemory).toHaveBeenCalledExactlyOnceWith({
-    type: 'A', self: { name: '봄', occupation: { type: 'student' } },
-    partner: { name: '별', occupation: { type: 'job' }, ageRelation: 'older' },
-    meetingPlace: { type: 'cafe' }, relationship: { startedAt: '2023-04', durationYears: 1, durationMonths: 3 },
+    type: 'A', matchVersion: 3, startedAt: '2023-04-15',
+    self: { name: '봄', birth: '1990-05-15' },
+    partner: { name: '별', birth: '1992-06-12' },
   }, 'member')
   await pick('다시 시도')
-  await heard('함께했던')
+  await heard('사귀기 시작한 날')
   for (const [key, value] of Object.entries(data)) {
     expect(document.querySelector<HTMLInputElement>(`[name=${key}]`)!.value).toBe(value)
   }
@@ -226,22 +233,31 @@ it('requires the matching form in preview without claiming a real registration',
   expect(api.currentGoogleUser).not.toHaveBeenCalled()
 })
 
-async function answerAll() {
-  await fill({ self: '김가람', partner: '이봄날' })
-  await pick('다 적었어요')
-  await pick('카페')
-  await pick('학생')
-  await heard('그 사람은요?')
-  await pick('직장인')
-  await pick('나보다 많아요')
-  await fill({ month: '202304' })
-  await pick('다 적었어요')
-  await fill({ years: '1', months: '3' })
-  await pick('다 적었어요')
-  await pick('네, 맞아요')
-}
+it('requires real dates, corrects a draft and never sends a preview registration', async () => {
+  const api = { ...entryApi(), previewMatching: true }
+  const pending = checkIn({}, async () => api)
+  await readEntry('재회')
+  await fill({ self: '봄', partner: '별', peer: '19910229', startedAt: '20230415' })
+  await pick('추억 확인하기')
+  expect(document.querySelector('.talkError')!.textContent).toContain('생년월일')
+  for (const startedAt of ['202304', '20230229', '19800101', '29990101']) {
+    await fill({ peer: '19920612', startedAt })
+    await pick('추억 확인하기')
+    expect(document.querySelector('.talkError')!.textContent).toContain('날짜')
+  }
+  await fill({ startedAt: '2024.02.29' })
+  await pick('추억 확인하기')
+  await pick('입력 수정')
+  await fill({ partner: '여름' })
+  await pick('추억 확인하기')
+  await heard('체험 모드')
+  expect(document.querySelector('.memoryRows')!.textContent).toContain('여름')
+  await pick('상대 찾기 체험하기')
+  expect((await pending).room).toBe(0)
+  expect(api.keepMemory).not.toHaveBeenCalled()
+})
 
-it('sends the six answers only after both consents, and survives a failed sign-in', async () => {
+it('sends reunion identities and the start date only after consent and survives a failed sign-in', async () => {
   const seal = vi
     .fn()
     .mockRejectedValueOnce(new Error('Google 로그인을 취소했어요.'))
@@ -253,7 +269,9 @@ it('sends the six answers only after both consents, and survives a failed sign-i
   }
   const root = document.body.appendChild(document.createElement('div'))
   const done = keepMemory(conversation(root), '봄날', async () => match)
-  await answerAll()
+  await fill({ self: '김가람', partner: '이봄날', selfBirth: '19950618', peer: '19950310', startedAt: '20230415' })
+  await pick('추억 확인하기')
+  await pick('네, 맞아요')
   await pick('Google로 로그인하고 맡기기')
   expect(seal).not.toHaveBeenCalled()
   async function agree() {
@@ -268,11 +286,9 @@ it('sends the six answers only after both consents, and survives a failed sign-i
   await next('똑같은 추억')
   await done
   expect(seal).toHaveBeenLastCalledWith({
-    type: 'A',
-    self: { name: '김가람', occupation: { type: 'student' } },
-    partner: { name: '이봄날', occupation: { type: 'job' }, ageRelation: 'older' },
-    meetingPlace: { type: 'cafe' },
-    relationship: { startedAt: '2023-04', durationYears: 1, durationMonths: 3 },
+    type: 'A', matchVersion: 3, startedAt: '2023-04-15',
+    self: { name: '김가람', birth: '1995-06-18' },
+    partner: { name: '이봄날', birth: '1995-03-10' },
   })
 })
 

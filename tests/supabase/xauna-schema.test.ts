@@ -109,7 +109,8 @@ it('adds only its own objects to the shared project, and the documented rollback
   expect(before.filter(line => !after.includes(line))).toEqual([])
   const added = after.filter(line => !before.includes(line))
   expect(added.filter(line => !/^(function \| CREATE OR REPLACE FUNCTION public\.xauna_|job \| xauna-(purge|rematch|postcards)$)/.test(line))).toEqual([])
-  expect(added).toHaveLength(14)
+  expect(added).toHaveLength(15)
+  expect(added.some(line => line.startsWith('function | CREATE OR REPLACE FUNCTION public.xauna_reunion('))).toBe(true)
 
   const guide = await readFile('supabase/README.md', 'utf8')
   const rollback = guide.split('## 되돌리기')[1].match(/```sql\n([\s\S]+?)```/)![1]

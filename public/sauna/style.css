@@ -1882,3 +1882,12 @@ body:has(.closet[open]) :is(#hud,#saunaHeat) {visibility:hidden}
 
 #eggSnacks {display:flex;gap:8px;margin-top:8px}
 #eggSnacks button {flex:1;min-width:0;height:auto;min-height:54px;white-space:normal}
+
+#action[hidden], #bottom:empty { display:none }
+#where { cursor:default }
+#reception .talkPair { grid-template-columns:repeat(2,minmax(0,1fr)) }
+#reception .talkPair label { grid-template-columns:minmax(0,1fr) }
+@media (min-width:720px) {
+  #reception .talkForm:has([name=startedAt]) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #reception .talkForm:has([name=startedAt]) > :is(.talkPair,small,.talkError) { grid-column:1/-1 }
+}

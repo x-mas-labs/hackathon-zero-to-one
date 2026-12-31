@@ -38,7 +38,7 @@ export function rate(id, history) {
 
 let current
 let chartOwner, releaseOwner
-function bindOwner(chart, api, owner) {
+export function bindOwner(chart, api, owner) {
   if (current !== chart) return false
   if (chartOwner) {
     if (chartOwner === owner) return true
@@ -56,10 +56,10 @@ export function resetVisitChart() {
   releaseOwner = chartOwner = undefined
   current = undefined
 }
-async function chart(talk, reset = false, matching = false) {
+async function chart(talk, reset = false, matching = false, entry = false) {
   if (current && !reset) return current
-  const { birth, time, gender, region } = await talk.ask(
-    matching
+  const input = await talk.ask(
+    entry ? npc('fortune.entry.1') : matching
       ? npc('fortune.chart.1')
       : npc('fortune.chart.2'),
     {
@@ -72,7 +72,7 @@ async function chart(talk, reset = false, matching = false) {
         </select></label>
         <small>선택하면 기준 도시의 경도와 당시 한국 표준시·서머타임을 반영해요. 비워 두면 30분을 빼요.</small>
       </div>
-      <fieldset class="birthGender">
+      ${entry ? '<small>베타 체험용 생일을 입력해 주세요. 사주는 재미로 봐 주세요.</small>' : `<fieldset class="birthGender">
         <legend>나의 성별 · 선택</legend>
         <div>
           <label><input type="radio" name="gender" value="여성"><span>여성</span></label>
@@ -80,12 +80,12 @@ async function chart(talk, reset = false, matching = false) {
           <label><input type="radio" name="gender" value="" checked><span>나중에</span></label>
         </div>
       </fieldset>
-      <small>성별은 인연을 찾을 때만 써요. 오행은 기기에서 계산하고 기본 풀이와 무료 횟수는 이 브라우저에 저장해요.</small>`,
+      <small>성별은 인연을 찾을 때만 써요. 오행은 기기에서 계산하고 기본 풀이와 무료 횟수는 이 브라우저에 저장해요.</small>`}`,
       prepare(form) {
         if (current) {
           form.elements.date.value = isoDate(current.birth)
           form.elements.time.value = current.time
-          form.elements.gender.value = current.gender
+          if (!entry) form.elements.gender.value = current.gender
           form.elements.region.value = current.region
         }
         const syncRegion = () => {
@@ -100,19 +100,23 @@ async function chart(talk, reset = false, matching = false) {
         }
         syncRegion()
       },
-      submit: '내 오행 보기',
+      submit: entry ? '사주 보기' : '내 오행 보기',
+      options: entry ? [[null, '다시 선택하기']] : [],
       read(form) {
         const birth = readDate(form.elements.date.value)
         if (!birth) return { error: npc('fortune.chart.3') }
         const time = form.elements.time.value
         const region = time && form.elements.region.value
-        return { value: { birth, time, region, gender: form.elements.gender.value } }
+        return { value: { birth, time, region, gender: form.elements.gender?.value ?? '' } }
       },
     },
   )
+  if (!input) return null
+  const { birth, time, gender, region } = input
   const result = reading(birth, time, undefined, 'unsure', region)
   resetVisitChart()
   current = { ...result, birth, time, gender, region }
+  if (entry) return current
   // Older results lack the source chart. Refresh only an exact match after re-entry.
   const history = records()
   if (history.some((r) => r.code.startsWith('basic-0-'))) {
@@ -336,6 +340,41 @@ function elementCard(c) {
     (c.region ? '<small>' + birthClock(c.birth, c.time, c.region).label + '</small>' : '') +
     '</figcaption></figure>'
   )
+}
+
+function entryReading(c, room) {
+  const topic = room === 1 ? 'crush' : 'reunion'
+  return topics[topic][0] + ' · ' + c.explanation.distribution + '\n' + interpretation(c, topic, 0)
+}
+
+export async function entryChart(talk, room) {
+  const c = await chart(talk, true, false, true)
+  if (!c) return
+  talk.card(elementCard(c))
+  const proceed = await talk.choose(entryReading(c, room), [
+    [true, room === 1 ? '짝사랑 상대 찾기' : '재회 상대 찾기'],
+    [false, '다시 선택하기', true],
+  ])
+  talk.card()
+  return proceed ? c : null
+}
+
+export async function visitReading(panel, show, room) {
+  show('나의 사주', '<div id="deskTalk"></div>')
+  const talk = conversation(panel.querySelector('#deskTalk'))
+  panel.addEventListener('close', talk.leave, { once: true })
+  try {
+    const c = current
+    if (!c) return await talk.say(npc('fortune.loveReadings.4'))
+    talk.card(elementCard(c))
+    const more = await talk.choose(entryReading(c, room), [loveOption, [false, '찜질방으로', true]])
+    talk.card()
+    if (more) await loveReadings(talk, c)
+  } catch (error) {
+    if (!(error instanceof Left)) throw error
+  } finally {
+    panel.close()
+  }
 }
 
 async function preview(talk, c) {

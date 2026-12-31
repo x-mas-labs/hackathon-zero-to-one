@@ -4,6 +4,14 @@ import { client } from './google'
 import { places, type Answers } from './Questions'
 import { roomState, type Action } from './Room'
 
+export type ReunionAnswers = {
+  type: 'A'
+  matchVersion: 3
+  self: { name: string; birth: string }
+  partner: { name: string; birth: string }
+  startedAt: string
+}
+
 export type Season =
   | { state: 'disabled'; expires_at?: never }
   | { state: 'collecting' | 'sealed' | 'open' | 'expired'; expires_at: string; mail_enabled?: boolean }
@@ -36,16 +44,18 @@ export async function readPaired(owner: string): Promise<Mailbox> {
   const box: Mailbox = { letters: {}, room: { state: 'unavailable' } }
   if (!data) return box
   const summary = data.answers as {
-    matchVersion?: number; self: { name: string }; partner: { name: string }; meetingPlace: { type: keyof typeof places }
+    matchVersion?: number; self: { name: string }; partner: { name: string }; meetingPlace?: { type: keyof typeof places }
   }
   const masked = /^(?:\*|.\*\*)$/u
   const place = summary?.meetingPlace?.type
-  if (data.owner_id !== owner || !Object.hasOwn(places, place)
+  const reunion = summary?.matchVersion === 3
+  if (data.owner_id !== owner || (reunion ? place !== undefined : !place || !Object.hasOwn(places, place))
     || !masked.test(summary.self?.name) || !masked.test(summary.partner?.name) || !Number.isFinite(Date.parse(data.sealed_at))) {
     throw new Error('Invalid letter')
   }
   box.letters.A = {
-    legacy: summary.matchVersion !== 2, id: data.sealed_at, sealedAt: data.sealed_at,
+    matchVersion: summary.matchVersion, legacy: !reunion && summary.matchVersion !== 2,
+    id: data.sealed_at, sealedAt: data.sealed_at,
     self: summary.self.name, partner: summary.partner.name, place,
   }
   // A failed status lookup must not be presented as a failed seal or an empty match.
@@ -53,10 +63,11 @@ export async function readPaired(owner: string): Promise<Mailbox> {
   return box
 }
 
-export async function sealPaired(owner: string, answers: Answers) {
+export async function sealPaired(owner: string, answers: Answers | ReunionAnswers) {
   if (!client) throw new Error('Missing configuration')
   const token = await authorization(owner)
-  const { error } = await client.rpc('seal_memory', {
+  const operation = 'matchVersion' in answers ? 'xauna_reunion' : 'seal_memory'
+  const { error } = await client.rpc(operation, {
     answers,
     adult: true, processing: true, reconnect: true,
   })

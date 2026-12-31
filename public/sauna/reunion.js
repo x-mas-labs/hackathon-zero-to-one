@@ -326,7 +326,6 @@ export function reunion(scene, solo) {
     jar(mat, 0.37, 0.9, -0.072, 0.84)
     shadow(mat, 0, 0, 2.4, 1.8)
     obstacles.push([s * 3.64 - 0.66, s * 3.64 + 0.66, 3.62, 4.35])
-    zone(s * 3.64, 3.36, 1.26, '갈아입기', 'shirt', 'dress')
   }
   for (let j = 0; j < 5; j++) bar(deck, 0, 0.52, -6.81 + j * 0.12, 2.5, 0.09, 0.111, oak)
   for (let x of [-0.97, 0.97]) box(deck, x, 0.24, -6.58, 0.14, 0.48, 0.54, beam)
@@ -345,7 +344,7 @@ export function reunion(scene, solo) {
   zone(-3.61, -6.39, 1.64, '풍경 울리기', 'bell', 'bell')
   obstacles.push([-4.49, -4.08, -6.73, -6.32])
   zone(0, -1, 2.93, '물 붓기', 'droplet', 'pour')
-  zone(0, 4.45, 1.48, '로비로', 'door-open', -1)
+  zone(0, 4.45, 1.48, '퇴장', 'door-open', 'end')
   const wash = plane(fixed, 0, 0.005, -2.15, 6.3, 11, glow(0xffbc85, 0.09))
   wash.rotateX(-pi / 2)
   for (let s of [-1, 1]) {

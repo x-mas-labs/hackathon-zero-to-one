@@ -11,7 +11,7 @@ const pairing = vi.hoisted(() => ({
 vi.mock('./christmas/google', () => google)
 vi.mock('./christmas/pairing', () => pairing)
 
-const letter = { id: '1', self: '김**', partner: '이**', place: 'cafe', sealedAt: '2026-12-24T00:00:00Z' }
+const letter = { id: '1', self: '김**', partner: '이**', matchVersion: 3, sealedAt: '2026-12-24T00:00:00Z' }
 const box = (room: RoomState | null) => ({ letters: { A: letter }, room })
 async function open() {
   const { mountMatch } = await import('./SaunaMatch')
@@ -46,7 +46,7 @@ it('reports whether a memory is already kept', async () => {
   pairing.readSeason.mockResolvedValue({ state: 'collecting', expires_at: '2027-01-10' })
   pairing.readPaired.mockResolvedValue(box({ state: 'unavailable' }))
   const { matchStatus } = await import('./SaunaMatch')
-  expect(await matchStatus()).toEqual({ open: true, until: '2027-01-10', signedIn: true, kept: true })
+  expect(await matchStatus()).toEqual({ open: true, until: '2027-01-10', owner: 'me', signedIn: true, kept: true })
 })
 
 it('asks before anything else when nobody is signed in', async () => {
@@ -68,6 +68,26 @@ it('opens the chat only after accepting, and sends a line', async () => {
   await click('보내기')
   expect(pairing.requestPaired).toHaveBeenLastCalledWith('me', 'send', 'text:안녕', 'r')
   expect((screen.getByLabelText('메시지') as HTMLInputElement).value).toBe('')
+})
+
+it('explains how to replace a previous unmatched registration without exposing the place', async () => {
+  pairing.readPaired.mockResolvedValue({
+    letters: { A: { ...letter, matchVersion: 2, place: 'cafe' } }, room: { state: 'unavailable' },
+  })
+  await open()
+  screen.getByText('예전 방식으로 맡긴 추억이에요')
+  expect(screen.queryByText('처음 만난 곳')).toBeNull()
+  expect(pairing.deletePaired).not.toHaveBeenCalled()
+})
+
+it('still opens chats from older matching rules', async () => {
+  pairing.readPaired.mockResolvedValue({
+    letters: { A: { ...letter, matchVersion: 2, place: 'cafe' } },
+    room: { state: 'connected', room: 'r', messages: [{ mine: false, code: 'text:반가워' }] },
+  })
+  await open()
+  screen.getByText('반가워')
+  expect(screen.queryByText('예전 방식으로 맡긴 추억이에요')).toBeNull()
 })
 
 it('confirms before deleting a kept memory', async () => {

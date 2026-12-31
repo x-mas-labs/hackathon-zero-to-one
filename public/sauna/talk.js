@@ -184,11 +184,14 @@ export function conversation(root, { speaker = '양머리', skip } = {}) {
 
   // read(form) returns { value } to continue or { error } to stay on the question.
   // prepare(form) runs once, before the question is shown.
-  function ask(line, { fields, submit = '다 적었어요', options = [], read, prepare }) {
+  function ask(line, { fields, submit = '다 적었어요', options = [], read, prepare, draft }) {
     return pending((resolve) => {
       reply.className = 'talkReply'
       reply.innerHTML = `<form class="talkForm" novalidate autocomplete="off">${fields}<p class="talkError" role="alert"></p><button class="talkOption">${submit}</button></form>`
       const form = reply.firstElementChild
+      if (draft) {
+        for (const [name, value] of Object.entries(draft)) form.elements.namedItem(name).value = value
+      }
       prepare?.(form)
       form.onsubmit = (event) => {
         event.preventDefault()
@@ -196,6 +199,7 @@ export function conversation(root, { speaker = '양머리', skip } = {}) {
         form.querySelector('.talkError').textContent = error || ''
         if (error) form.querySelector('input')?.focus({ preventScroll: true })
         else {
+          if (draft) Object.assign(draft, Object.fromEntries(new FormData(form)))
           const typed = [...form.querySelectorAll('input:not([type=checkbox]):not([type=radio]), input[type=radio]:checked')]
           answered(typed.map((input) => input.value.trim()).filter(Boolean).join(' · ') || submit)
           resolve(value)

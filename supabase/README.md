@@ -156,6 +156,15 @@ values (now() + interval '10 minutes', now() + interval '11 minutes', now() + in
 
 활성 Google 세션에서 `memory_profile_gender(expected_owner)`로 본인 설정을 읽고 `set_memory_profile_gender(expected_owner, selected_gender)`로 변경합니다. `male` 또는 `female`만 저장합니다. 명시적인 `null`은 설정을 삭제합니다. 미설정 시에는 행이 없으며, 탈퇴하면 계정과 함께 삭제됩니다. [검증 SQL](checks/profile_gender.sql)은 타 계정 접근, 세션 만료와 삭제 동작을 확인합니다.
 
+# X-AUNA 재회 매칭
+
+새 입장 화면보다 먼저 `20261231000000_xauna_reunion.sql`을 적용합니다. 로그인 후 `public.xauna_reunion`에 `matchVersion: 3`으로 두 사람의 이름과 양력 생년월일, 사귀기 시작한 날을 보냅니다. 날짜는 모두 `YYYY-MM-DD`입니다. 시즌 중 양쪽의 답이 정확히 서로를 가리키고 두 명만 해당할 때 후보로 연결합니다. 가린 이름과 비교값을 보관하며 원문과 날짜는 저장하지 않습니다.
+
+기존 X-MAS 편지와 대화는 유지됩니다. 예전 등록에는 생년월일과 정확한 시작일이 없어 새 등록과 비교할 수 없습니다. 이용자가 직접 기존 등록을 삭제하고 다시 등록할 수 있습니다. 기존 대화가 있는 경우 등록을 삭제하면 대화도 지워집니다.
+
+- 검증은 로컬에서 `npm test -- tests/supabase/category-matching.test.ts`로 실행합니다. 이전 규칙과 새 규칙을 같은 DB에서 검사합니다.
+- 롤백하려면 신규 접수를 중지하고 `drop function public.xauna_reunion(jsonb,boolean,boolean,boolean);`을 실행합니다. 기존 X-MAS의 `seal_memory`는 그대로 동작합니다. 새 등록이 남아 있는 동안에는 장소가 없는 요약을 읽을 수 있는 클라이언트를 유지합니다. 스키마와 기존 데이터는 삭제하지 않습니다.
+
 # 썸 매칭
 
 썸은 `xauna_private` 스키마에 따로 저장합니다. 재회 매칭(`memory_*`)의 테이블과 함수는 바꾸지 않습니다. 브라우저는 `public.xauna_config`, `xauna_register`, `xauna_mark`, `xauna_room`만 호출합니다.
@@ -191,6 +200,7 @@ update xauna_private.settings set registration_open = true;
 ```sql
 begin;
 select cron.unschedule(jobid) from cron.job where jobname in ('xauna-purge', 'xauna-rematch', 'xauna-postcards');
+drop function if exists public.xauna_reunion(jsonb,boolean,boolean,boolean);
 drop function if exists public.xauna_insight(uuid,uuid,text,jsonb,uuid,text,text,text,uuid,text);
 drop function if exists public.xauna_future_x(text,jsonb);
 drop function if exists public.xauna_register(jsonb, integer, boolean, boolean, text), public.xauna_register(jsonb, boolean, boolean, text);

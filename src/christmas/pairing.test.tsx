@@ -76,6 +76,24 @@ it('does not seal answers under a different session', async () => {
   expect(rpc).not.toHaveBeenCalled()
 })
 
+it('seals a reunion using exact dates and reads the masked summary without a place', async () => {
+  account(owner)
+  const answers = {
+    type: 'A', matchVersion: 3, startedAt: '2024-02-29',
+    self: { name: '김가람', birth: '1995-06-18' }, partner: { name: '이봄날', birth: '1995-03-10' },
+  } as const
+  const row = {
+    owner_id: owner, sealed_at: '2026-12-31T00:00:00Z',
+    answers: { type: 'A', matchVersion: 3, self: { name: '김**' }, partner: { name: '이**' } },
+  }
+  from.mockReturnValue({ select: () => ({ eq: () => ({ maybeSingle: () => ({ data: row }) }) }) })
+  rpc.mockReturnValue({ setHeader: () => ({ data: { state: 'unavailable' } }) })
+  const box = await sealPaired(owner, answers)
+  expect(rpc).toHaveBeenCalledWith('xauna_reunion', { answers, adult: true, processing: true, reconnect: true })
+  expect(box.letters.A).toMatchObject({ matchVersion: 3, legacy: false, self: '김**', partner: '이**' })
+  expect(box.letters.A?.place).toBeUndefined()
+})
+
 it('sends only the chosen meeting category', async () => {
   account(owner)
   const input = exampleAnswers('A')

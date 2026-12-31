@@ -8,7 +8,8 @@ type Letter = {
   id: string
   self: string
   partner: string
-  place: keyof typeof places
+  place?: keyof typeof places
+  matchVersion?: number
   sealedAt: string
   legacy?: boolean
 }

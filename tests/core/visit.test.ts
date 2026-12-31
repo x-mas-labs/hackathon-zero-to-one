@@ -55,121 +55,209 @@ async function fill(values: Record<string, string>) {
     document.querySelector<HTMLInputElement>(`[name=${name}]`)!.value = values[name]
 }
 
-it('asks for a name first, explains the sauna and hands over one key', async () => {
-  const pending = checkIn({})
-  await next('어서 와요')
-  await next('처음 뵙는 분')
-  await heard('뭐라고 불러')
-  await pick('이렇게 불러 주세요')
-  expect(document.querySelector('.talkError')!.textContent).toContain('한 글자라도')
-  await fill({ name: '<b>봄날' })
-  await pick('이렇게 불러 주세요')
-  await heard('<b>봄날님!')
-  await pick('네, 맞아요')
-  await pick('네, 알려 주세요')
-  for (const topic of ['걸어요', '여덟 개', 'E 키', '온기']) await next(topic)
-  await heard('사물함 키예요')
-  const key = /(\d+)번/.exec(line())![1].padStart(3, '0')
-  expect(session.items.size).toBe(0)
-  await pick('키 받기')
-  await pick('나중에 볼게요 · 바로 입장')
-  expect(await pending).toBe(key)
-  expect(local.items.get('xauna.visitor.name')).toBe('<b>봄날')
-  expect(await checkIn({})).toBe(key)
-  expect(document.querySelector('#reception')).toBeNull()
-})
-
-it('lets a visitor skip straight in and greets a known one by name', async () => {
-  const first = checkIn({})
-  await heard('어서 와요')
-  document.querySelector<HTMLElement>('.talkSkip')!.click()
-  expect(await first).toMatch(/^\d{3}$/)
-  session.items.clear()
-  local.items.set('xauna.visitor.name', '봄날')
-  const again = checkIn({})
-  await pick('키 받기')
-  await pick('나중에 볼게요 · 바로 입장')
-  expect(await again).toMatch(/^\d{3}$/)
-})
-
-it('offers free elements without login and leaves the first reading unused on skip', async () => {
-  local.items.set('xauna.visitor.name', '봄날')
-  const pending = checkIn({})
-  await pick('키 받기')
-  await heard('먼저 내 오행')
-  await pick('무료로 오행 보기')
-  await fill({ date: '19981332' })
-  expect(document.querySelector<HTMLInputElement>('.birthGender input:checked')!.value).toBe('')
-  await pick('내 오행 보기')
-  expect(document.querySelector('.talkError')!.textContent).toContain('여덟 자리')
+const active = { open: true, until: '2027-01-10', signedIn: true, owner: 'member', kept: false }
+function entryApi() {
+  return {
+    onAccountChange: vi.fn(),
+    currentGoogleUser: vi.fn().mockResolvedValue('member'),
+    requireGoogle: vi.fn().mockResolvedValue('member'),
+    matchStatus: vi.fn().mockResolvedValue(active),
+    crushStatus: vi.fn().mockResolvedValue(active),
+    keepMemory: vi.fn().mockResolvedValue({ met: false }),
+    keepCrush: vi.fn().mockResolvedValue({ met: false }),
+  }
+}
+async function readEntry(name: string) {
+  await pick(name)
   await fill({ date: '19900515' })
-  await pick('내 오행 보기')
-  await heard('무료 1회')
+  await pick('사주 보기')
+  await heard(name === '재회' ? '재회운' : '짝사랑운')
   expect(document.querySelector('.omenCard')!.textContent).toContain('햇볕에 데워진 바위')
-  await pick('오행만 보고 대청 입장')
-  await pending
-  expect(local.items.has('xauna.readings.v1')).toBe(false)
-  expect([...local.items.values(), ...session.items.values()].join()).not.toContain('1990')
-})
-
-it('keeps the selected gender out of local storage and shows only that answer in history', async () => {
-  local.items.set('xauna.visitor.name', '봄날')
-  const pending = checkIn({})
-  await pick('키 받기')
-  await heard('먼저 내 오행')
-  await pick('무료로 오행 보기')
-  await fill({ date: '19940111' })
-  document.querySelector<HTMLInputElement>('.birthGender input[value="남성"]')!.click()
-  await pick('내 오행 보기')
-  await heard('무료 1회')
-  document.querySelector<HTMLButtonElement>('.talkBack')!.click()
-  const past = document.querySelector('.talkPast')!.textContent
-  expect(past).toContain('남성')
-  expect(past).not.toContain('여성')
-  document.querySelector<HTMLButtonElement>('.talkSkip')!.click()
-  await pending
-  expect([...local.items.values(), ...session.items.values()].join()).not.toContain('남성')
-})
-
-it('offers matching after the reading and enters the hall directly without registration', async () => {
-  local.items.set('xauna.visitor.name', '봄날')
-  const pending = checkIn({})
-  await pick('키 받기')
-  await heard('먼저 내 오행')
-  await pick('무료로 오행 보기')
-  await fill({ date: '19940111' })
-  await pick('내 오행 보기')
-  await heard('기운을 채워 줄')
-  expect(document.querySelector('.matchSteps')!.textContent).toContain('✓ 오행 확인')
-  expect(answers()).not.toContain('내 오행과 어울리는 인연 찾기')
-  await pick('상세 사주 지금 보기 · 첫 1회 무료')
-  await heard('종합 사주 · 나의 기본 기질')
-  expect(answers()).toEqual(['대청 바로 입장', '연애 풀이 더 보기 · 무료', '내 오행과 어울리는 인연 찾기'])
-  await pick('대청 바로 입장')
-  await pending
-  expect(document.querySelector('#reception')).toBeNull()
-  const [saved] = JSON.parse(local.items.get('xauna.readings.v1')!)
-  expect(saved.notes.join('')).toContain('시주는 제외')
-  expect(saved.notes.join('')).toContain('지장간 ·')
-  expect(JSON.parse(local.items.get('xauna.readings.v1')!)).toHaveLength(1)
-})
-
-async function answerAll() {
-  await fill({ self: '김가람', partner: '이봄날' })
-  await pick('다 적었어요')
-  await pick('카페')
-  await pick('학생')
-  await heard('그 사람은요?')
-  await pick('직장인')
-  await pick('나보다 많아요')
-  await fill({ month: '202304' })
-  await pick('다 적었어요')
-  await fill({ years: '1', months: '3' })
-  await pick('다 적었어요')
-  await pick('네, 맞아요')
+  await pick(name + ' 상대 찾기')
+}
+async function agreeToEntry() {
+  await heard('동의해 주세요')
+  document.querySelector<HTMLInputElement>('[name=processing]')!.click()
+  document.querySelector<HTMLInputElement>('[name=matching]')!.click()
+  await pick('동의하고 상대 찾기')
 }
 
-it('sends the six answers only after both consents, and survives a failed sign-in', async () => {
+it('requires a choice and a real date even on an old key or direct room link', async () => {
+  const api = entryApi()
+  api.matchStatus.mockResolvedValue({ ...active, kept: true })
+  local.items.set('xauna.visitor.name', '봄날')
+  session.items.set('xauna.visit.key', '123')
+  history.replaceState(null, '', '/#ice')
+  const pending = checkIn({}, async () => api)
+  await heard('어떤 마음')
+  expect(answers()).toEqual(['짝사랑', '재회'])
+  expect(document.querySelector('.talkSkip')).toBeNull()
+  await pick('짝사랑')
+  await fill({ date: '19981332' })
+  await pick('사주 보기')
+  expect(document.querySelector('.talkError')!.textContent).toContain('여덟 자리')
+  expect(api.currentGoogleUser).not.toHaveBeenCalled()
+  await pick('다시 선택하기')
+  await readEntry('재회')
+  expect(await pending).toMatchObject({ room: 0, number: expect.stringMatching(/^\d{3}$/) })
+  expect(api.crushStatus).not.toHaveBeenCalled()
+  expect(api.keepMemory).not.toHaveBeenCalled()
+  expect(document.querySelector('#reception')).toBeNull()
+  expect(local.items.has('xauna.readings.v1')).toBe(false)
+  expect([...local.items.values(), ...session.items.values()].join()).not.toContain('1990')
+  history.replaceState(null, '', '/')
+})
+
+it('reuses the birthday for a crush and only enters after both consents and a successful save', async () => {
+  const api = entryApi()
+  const pending = checkIn({}, async () => api)
+  await readEntry('짝사랑')
+  await fill({ peer: '19920612', placeType: 'cafe', place: '달빛 카페' })
+  expect(document.querySelector('input[name=self]')).toBeNull()
+  await pick('마음 확인하기')
+  await pick('입력 수정')
+  await heard('어디에서 만나나요')
+  expect(document.querySelector<HTMLInputElement>('[name=peer]')!.value).toBe('19920612')
+  await pick('마음 확인하기')
+  await pick('동의하고 상대 찾기')
+  expect(document.querySelector('.talkError')!.textContent).toContain('두 항목')
+  expect(api.keepCrush).not.toHaveBeenCalled()
+  expect(document.querySelector('#hud')!.hasAttribute('hidden')).toBe(true)
+  await agreeToEntry()
+  expect((await pending).room).toBe(1)
+  expect(api.keepCrush).toHaveBeenCalledExactlyOnceWith({
+    kind: 'crush', selfBirth: '1990-05-15', peerBirth: '1992-06-12', placeType: 'cafe', place: '달빛 카페',
+  }, 'member')
+  expect(api.matchStatus).not.toHaveBeenCalled()
+})
+
+it('collects the reunion answers in one form and never skips over a failed save', async () => {
+  const api = entryApi()
+  api.keepMemory.mockRejectedValueOnce(new Error('offline'))
+  const pending = checkIn({}, async () => api)
+  await readEntry('재회')
+  const data = { self: '봄', partner: '별', peer: '19920612', startedAt: '20230415' }
+  await fill(data)
+  expect([...document.querySelectorAll('.talkForm [name]')].map(el => el.getAttribute('name')))
+    .toEqual(['self', 'partner', 'peer', 'startedAt'])
+  await pick('추억 확인하기')
+  await heard('동의해 주세요')
+  expect(document.querySelector('.memoryRows')!.textContent).toContain('2023.04.15')
+  expect(document.querySelector('.memoryRows')!.textContent).toContain('1990.05.15')
+  expect(document.querySelector('.talkTerms')!.textContent).toContain('생년월일')
+  expect(api.keepMemory).not.toHaveBeenCalled()
+  await agreeToEntry()
+  await heard('등록을 마치지 못했어요')
+  expect(document.querySelector('#reception')).not.toBeNull()
+  expect(api.keepMemory).toHaveBeenCalledExactlyOnceWith({
+    type: 'A', matchVersion: 3, startedAt: '2023-04-15',
+    self: { name: '봄', birth: '1990-05-15' },
+    partner: { name: '별', birth: '1992-06-12' },
+  }, 'member')
+  await pick('다시 시도')
+  await heard('사귀기 시작한 날')
+  for (const [key, value] of Object.entries(data)) {
+    expect(document.querySelector<HTMLInputElement>(`[name=${key}]`)!.value).toBe(value)
+  }
+  await pick('추억 확인하기')
+  await agreeToEntry()
+  expect((await pending).room).toBe(0)
+  expect(api.keepCrush).not.toHaveBeenCalled()
+})
+
+it('keeps login cancellation and a closed registration at reception and permits switching paths', async () => {
+  const api = entryApi()
+  api.currentGoogleUser.mockResolvedValueOnce(null)
+  api.requireGoogle.mockRejectedValueOnce(new Error('cancel'))
+  api.matchStatus.mockResolvedValue({ ...active, open: false })
+  api.crushStatus.mockResolvedValue({ ...active, kept: true })
+  const pending = checkIn({}, async () => api)
+  await readEntry('재회')
+  await pick('Google로 로그인')
+  await pick('다시 시도')
+  await next('지금은 새로 등록')
+  await readEntry('짝사랑')
+  expect((await pending).room).toBe(1)
+  expect(api.keepMemory).not.toHaveBeenCalled()
+  expect(api.keepCrush).not.toHaveBeenCalled()
+})
+
+it('allows reporting an ended crush before registration even when the season is closed', async () => {
+  const panel = document.createElement('dialog')
+  panel.id = 'panel'
+  panel.showModal = () => { panel.open = true }
+  document.body.append(panel)
+  const api = { ...entryApi(), mountMatch: vi.fn() }
+  api.crushStatus.mockResolvedValue({ ...active, ended: true, open: false })
+  api.matchStatus.mockResolvedValue({ ...active, kept: true })
+  const pending = checkIn({}, async () => api)
+  await readEntry('짝사랑')
+  await pick('지난 마음 확인 · 차단 및 신고')
+  await vi.waitFor(() => expect(api.mountMatch).toHaveBeenCalledWith(panel.querySelector('#matchRoot'), panel, 1))
+  expect(document.querySelector('#hud')!.hasAttribute('hidden')).toBe(true)
+  panel.open = false
+  panel.dispatchEvent(new Event('close'))
+  await readEntry('재회')
+  expect((await pending).room).toBe(0)
+  expect(api.keepCrush).not.toHaveBeenCalled()
+})
+
+it('discards the birth chart and form after the account changes during registration', async () => {
+  const api = entryApi()
+  api.keepCrush.mockRejectedValueOnce(new Error('changed'))
+  const pending = checkIn({}, async () => api)
+  await readEntry('짝사랑')
+  await fill({ peer: '19920612', placeType: 'cafe', place: '달빛 카페' })
+  await pick('마음 확인하기')
+  api.onAccountChange.mock.calls[0][0]('other')
+  api.currentGoogleUser.mockResolvedValue('other')
+  await agreeToEntry()
+  await pick('다시 시도')
+  await heard('어떤 마음')
+  expect(document.querySelector('#hud')!.hasAttribute('hidden')).toBe(true)
+  api.matchStatus.mockResolvedValue({ ...active, owner: 'other', kept: true })
+  await readEntry('재회')
+  expect((await pending).room).toBe(0)
+})
+
+it('requires the matching form in preview without claiming a real registration', async () => {
+  const api = { ...entryApi(), previewMatching: true }
+  const pending = checkIn({}, async () => api)
+  await readEntry('짝사랑')
+  await fill({ peer: '19920612', placeType: 'cafe', place: '달빛 카페' })
+  await pick('마음 확인하기')
+  await heard('체험 모드')
+  await pick('상대 찾기 체험하기')
+  expect((await pending).room).toBe(1)
+  expect(api.keepCrush).not.toHaveBeenCalled()
+  expect(api.currentGoogleUser).not.toHaveBeenCalled()
+})
+
+it('requires real dates, corrects a draft and never sends a preview registration', async () => {
+  const api = { ...entryApi(), previewMatching: true }
+  const pending = checkIn({}, async () => api)
+  await readEntry('재회')
+  await fill({ self: '봄', partner: '별', peer: '19910229', startedAt: '20230415' })
+  await pick('추억 확인하기')
+  expect(document.querySelector('.talkError')!.textContent).toContain('생년월일')
+  for (const startedAt of ['202304', '20230229', '19800101', '29990101']) {
+    await fill({ peer: '19920612', startedAt })
+    await pick('추억 확인하기')
+    expect(document.querySelector('.talkError')!.textContent).toContain('날짜')
+  }
+  await fill({ startedAt: '2024.02.29' })
+  await pick('추억 확인하기')
+  await pick('입력 수정')
+  await fill({ partner: '여름' })
+  await pick('추억 확인하기')
+  await heard('체험 모드')
+  expect(document.querySelector('.memoryRows')!.textContent).toContain('여름')
+  await pick('상대 찾기 체험하기')
+  expect((await pending).room).toBe(0)
+  expect(api.keepMemory).not.toHaveBeenCalled()
+})
+
+it('sends reunion identities and the start date only after consent and survives a failed sign-in', async () => {
   const seal = vi
     .fn()
     .mockRejectedValueOnce(new Error('Google 로그인을 취소했어요.'))
@@ -181,7 +269,9 @@ it('sends the six answers only after both consents, and survives a failed sign-i
   }
   const root = document.body.appendChild(document.createElement('div'))
   const done = keepMemory(conversation(root), '봄날', async () => match)
-  await answerAll()
+  await fill({ self: '김가람', partner: '이봄날', selfBirth: '19950618', peer: '19950310', startedAt: '20230415' })
+  await pick('추억 확인하기')
+  await pick('네, 맞아요')
   await pick('Google로 로그인하고 맡기기')
   expect(seal).not.toHaveBeenCalled()
   async function agree() {
@@ -196,11 +286,9 @@ it('sends the six answers only after both consents, and survives a failed sign-i
   await next('똑같은 추억')
   await done
   expect(seal).toHaveBeenLastCalledWith({
-    type: 'A',
-    self: { name: '김가람', occupation: { type: 'student' } },
-    partner: { name: '이봄날', occupation: { type: 'job' }, ageRelation: 'older' },
-    meetingPlace: { type: 'cafe' },
-    relationship: { startedAt: '2023-04', durationYears: 1, durationMonths: 3 },
+    type: 'A', matchVersion: 3, startedAt: '2023-04-15',
+    self: { name: '김가람', birth: '1995-06-18' },
+    partner: { name: '이봄날', birth: '1995-03-10' },
   })
 })
 
@@ -556,10 +644,10 @@ it('keeps independent free allowances and always-free love readings', async () =
 })
 
 it('shows optional region only with a birth time and uses the selected correction on the card', async () => {
-  local.items.set('xauna.visitor.name', '봄날')
-  const pending = checkIn({})
-  await pick('키 받기')
-  await pick('무료로 오행 보기')
+  const api = entryApi()
+  api.crushStatus.mockResolvedValue({ ...active, kept: true })
+  const pending = checkIn({}, async () => api)
+  await pick('짝사랑')
   await fill({ date: '20000101' })
   const time = document.querySelector<HTMLInputElement>('input[name=time]')!
   const region = document.querySelector<HTMLSelectElement>('select[name=region]')!
@@ -578,12 +666,12 @@ it('shows optional region only with a birth time and uses the selected correctio
   expect(region.value).toBe('')
   changeTime('01:28')
   region.value = 'busan'
-  await pick('내 오행 보기')
-  await heard('무료 1회')
+  await pick('사주 보기')
+  await heard('짝사랑운')
   const result = document.querySelector('.elementCard')!.textContent
   expect(result).toContain('부산 기준 · 보정 01:04')
   expect(result).toContain('토 3')
-  await pick('오행만 보고 대청 입장')
+  await pick('짝사랑 상대 찾기')
   await pending
   expect([...local.items.values(), ...session.items.values()].join()).not.toMatch(/부산|busan/)
 })
